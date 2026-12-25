@@ -622,7 +622,7 @@ struct Camera {
             if (far2(0) > 0.75f * dist) lift_ = 0;
             else if (const float a = far2(0.5f), b = far2(1.0f); std::max(a, b) > std::max(0.45f * dist, far2(0) * 1.2f)) lift_ = a > 0.75f * dist || a > b ? 0.5f : 1.0f;
         }
-        shown = clear < shown ? std::min(clear, near(shown, clear, 0.03f, dt)) : near(shown, clear, 0.40f, dt);
+        shown = clear < shown ? std::min(clear, near(shown, clear, 0.03f, dt)) : near(shown, clear, 0.30f, dt);
         shown = std::min(shown, clear);
         at = base - dir * shown;
         float z = 0;

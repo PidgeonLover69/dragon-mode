@@ -19,7 +19,7 @@ Dragon Mode does not include ViceHook. It was tested with version 0.3.2, built f
 ## Install
 
 1. Close the game.
-2. Download `DragonMode-Windows-v1.0.1.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
+2. Download `DragonMode-Windows-v1.0.2.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
 3. Open the zip and copy `DragonMode.asi` and the folder `DragonMode` into your `mods` folder, next to `ViceHook.dll`.
 4. Start the game. The first time, a line at the top says which button opens the menu.
 
@@ -73,8 +73,7 @@ What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for 
 ## Known faults
 
 - The fire is made of the game's own effects and looks thin in bright sun.
-- In flight the camera sometimes jumps close to the body and stays there for a while.
-- Under trees the camera can end up in the leaves, and under bridges so close that you see little of the dragon.
+- Under trees the camera can end up in the leaves, and under bridges so close that you see little of the dragon. Beside a wall or a post it can come closer with a jump, and a passing train can run right through it.
 - The dragon's skin stays dry in the rain.
 - Ray traced shadows do not know the dragon. Its normal shadows from the sun and from street lamps are always there.
 - If you choose View for the menu, the map needs View twice.
@@ -82,7 +81,7 @@ What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for 
 - Loading a save while you are the dragon turns you back into yourself. You can become the dragon again right after.
 - A quick press of LB may draw your weapon before the menu opens.
 - If the first try does nothing right after loading, wait a few seconds: the dragon is still being prepared.
-- Next to another mod that draws into the picture itself, such as Snowfall, it is not fully tested.
+- Do not use it together with another mod that draws into the picture itself, such as Snowfall. In a test with early versions of both, the graphics card stopped and the game closed.
 - While you are the dragon the game does not save by itself. It does again when you are yourself.
 
 ## When something fails

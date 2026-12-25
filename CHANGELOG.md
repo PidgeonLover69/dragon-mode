@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2
+
+- Fixed: the camera could jump right up to the body and stay there. The game had gone back to its own camera, which follows you inside the dragon. The mod now takes the picture back at once.
+- Fixed: at the change you stood in the air for half a second before the dragon appeared. Now you stay where you stand until you are out of sight.
+- After a wall the camera goes back to its distance a little faster.
+
 ## 1.0.1
 
 - Fixed: a second dragon at a wrong place or size for a single picture, several times a second in flight. The mod sometimes took the camera of an earlier picture.

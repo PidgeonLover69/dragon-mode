@@ -7,6 +7,7 @@
 namespace CAM {
 static inline int CREATE_CAMERA(Hash p0, BOOL p1) { return vh::invoke<int>(0x15B993B9A8320786ull, p0, p1); }
 static inline void DESTROY_CAM(int p0, BOOL p1) { vh::invoke<void>(0x2802AEBAB1981F49ull, p0, p1); }
+static inline BOOL DOES_CAM_EXIST(int p0) { return vh::invoke<BOOL>(0x89B028FBEAC52BA8ull, p0); }
 static inline Vector3 GET_FINAL_RENDERED_CAM_COORD() { return vh::invoke<Vector3>(0x13D4BE90ACAD1FDAull); }
 static inline Vector3 GET_GAMEPLAY_CAM_ROT(int p0) { return vh::invoke<Vector3>(0xA7D6A859FDAD2D4Aull, p0); }
 static inline BOOL IS_CAM_RENDERING(int p0) { return vh::invoke<BOOL>(0x3AC92C60BBEA0759ull, p0); }

@@ -586,7 +586,7 @@ void readHands(double now, float dt, float* turnX, float* turnY) {
 }
 
 // ----  the camera's place in the game --------------------------------------------------------------------
-struct Rigging { int id = -1; bool good = false, failed = false; double check = 0; size_t next = 0; std::vector<uint32_t> kinds; } g_rig;
+struct Rigging { int id = -1; bool good = false, failed = false; double check = 0; size_t next = 0; int taken = 0; std::vector<uint32_t> kinds; } g_rig;
 void rigFree() {
     if (g_rig.id >= 0) {
         CAM::RENDER_SCRIPT_CAMS(FALSE, TRUE, 700, TRUE, FALSE, 0);
@@ -618,13 +618,33 @@ bool rigMake(double now) {
     return false;
 }
 float camPitch() { return std::max(-1.35f, g_cam.pitch - g_cam.lifted); }
-void rigTick(double now) {
-    if (g_rig.id < 0 && !rigMake(now)) return;
+void rigPlace() {
     CAM::SET_CAM_COORD(g_rig.id, gv(g_cam.at), FALSE);
     CAM::SET_CAM_ROT(g_rig.id, game::vec(toGame(camPitch()), toGame(g_cam.roll), toGame(g_cam.yaw)), 2, FALSE);
     CAM::SET_CAM_FOV(g_rig.id, g_cam.fov);
     CAM::SET_CAM_NEAR_CLIP(g_rig.id, 0.15f);
-    if (g_rig.good || now < g_rig.check) return;
+}
+// The game can switch back to its own camera at any time, and that one follows the hidden person inside the body: take the picture back in the same frame.
+// Any other camera, of a scene or of another mod, keeps it.
+void rigKeep() {
+    const bool own = CAM::IS_GAMEPLAY_CAM_RENDERING();
+    if (!own && !CAM::IS_CAM_RENDERING(g_rig.id)) return;
+    if (own && ++g_rig.taken <= 5) util::log("dragon: the game had switched to its own camera: taken back");
+    if (!CAM::DOES_CAM_EXIST(g_rig.id)) {
+        const int id = CAM::CREATE_CAMERA(g_rig.kinds[g_rig.next - 1], FALSE);
+        if (id < 0) return;
+        g_rig.id = id;
+        rigPlace();
+        CAM::SET_CAM_CONTROLS_MINI_MAP_HEADING(id, TRUE);
+    }
+    if (own) CAM::SET_CAM_ACTIVE(g_rig.id, TRUE);
+    CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
+}
+void rigTick(double now) {
+    if (g_rig.id < 0 && !rigMake(now)) return;
+    rigPlace();
+    if (now < g_rig.check) return;
+    if (g_rig.good) return rigKeep();
     if (CAM::IS_CAM_RENDERING(g_rig.id) || len(v3(CAM::GET_FINAL_RENDERED_CAM_COORD()) - g_cam.at) < 0.5f * g_f.s.L) { g_rig.good = true; return; }
     CAM::SET_CAM_ACTIVE(g_rig.id, FALSE);
     CAM::DESTROY_CAM(g_rig.id, FALSE);
@@ -924,8 +944,10 @@ bool begin(double now) {
 }
 void bodyRules(double now) {
     static double again = 0;
-    game::teleport(g_me, gv(g_f.middle()));
-    ENTITY::SET_ENTITY_HEADING(g_me, g_f.yaw);
+    if (g_hidden) {   // only once out of sight: until then you stand where you stood
+        game::teleport(g_me, gv(g_f.middle()));
+        ENTITY::SET_ENTITY_HEADING(g_me, g_f.yaw);
+    }
     if (g_shown > 0.45f) hide(true);
     if (now >= again) {   // scripts of the game put some of it back
         again = now + 0.5;
