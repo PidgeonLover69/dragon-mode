@@ -94,6 +94,10 @@ What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for 
 
 If the game does not start at all, take `DragonMode.asi` out of the `mods` folder and try again. If it starts then, please tell us.
 
+## Make your own mod
+
+The [modding guide](https://github.com/PidgeonLover69/modding-guide) shows step by step how to make mods like this one, or something quite different. It starts from nothing and has nine small example mods.
+
 ## Build it yourself
 
 Install the Visual Studio 2022 C++ tools and a Windows SDK, then run `build.bat`. The result is `build\DragonMode.asi`. The model file `dragon.drg` is not in the repository, only in the download. `tests\run.bat` checks the drawing without the game.
