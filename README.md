@@ -19,7 +19,7 @@ Dragon Mode does not include ViceHook. It was tested with version 0.3.2, built f
 ## Install
 
 1. Close the game.
-2. Download `DragonMode-Windows-v1.0.0.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
+2. Download `DragonMode-Windows-v1.0.1.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
 3. Open the zip and copy `DragonMode.asi` and the folder `DragonMode` into your `mods` folder, next to `ViceHook.dll`.
 4. Start the game. The first time, a line at the top says which button opens the menu.
 
@@ -64,24 +64,25 @@ Close the game, then delete `DragonMode.asi` and the folder `DragonMode` from yo
 | PC build | Result |
 |---|---|
 | vodka 0.7.7, the official Windows release, unchanged | Works: flight, fire, gust, landing, day and night, 1440p to 4K with DLSS |
-| A build based on LarpCity | Works: the same, and 20 minutes without a break |
+| A build based on LarpCity | Works: the same, with frame generation too; 20 minutes without a break with an earlier build |
 
-Both on Windows 11 with a GeForce RTX 4090, driver 617.42, and ViceHook 0.3.2 built from its source. Other builds that load ViceHook should work, but nobody has tried them yet. AMD and Intel cards, frame generation and changing the resolution while you play are not tested. If the mod does not understand a build, it says so and stays off.
+Both on Windows 11 with a GeForce RTX 4090, driver 617.42, and ViceHook 0.3.2 built from its source. Other builds that load ViceHook should work, but nobody has tried them yet. AMD and Intel cards and changing the resolution while you play are not tested. If the mod does not understand a build, it says so and stays off.
 
 What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for each of its shadows, and on the processor about 0.4 milliseconds a frame while you are the dragon.
 
 ## Known faults
 
 - The fire is made of the game's own effects and looks thin in bright sun.
+- In flight the camera sometimes jumps close to the body and stays there for a while.
 - Under trees the camera can end up in the leaves, and under bridges so close that you see little of the dragon.
 - The dragon's skin stays dry in the rain.
-- In fast flight the edge of the dragon can look doubled for a single picture now and then (about one picture in seventy).
 - Ray traced shadows do not know the dragon. Its normal shadows from the sun and from street lamps are always there.
 - If you choose View for the menu, the map needs View twice.
 - Other mods that turn the player into something else, or move the camera, should be off while you are the dragon.
 - Loading a save while you are the dragon turns you back into yourself. You can become the dragon again right after.
 - A quick press of LB may draw your weapon before the menu opens.
 - If the first try does nothing right after loading, wait a few seconds: the dragon is still being prepared.
+- Next to another mod that draws into the picture itself, such as Snowfall, it is not fully tested.
 - While you are the dragon the game does not save by itself. It does again when you are yourself.
 
 ## When something fails

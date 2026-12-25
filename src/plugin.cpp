@@ -85,7 +85,7 @@ std::string opens() {
 void scriptMain() {
     static unsigned runs = 0;
     const unsigned mine = ++runs;
-    logf("Dragon Mode 1.0.0: scripts run%s, game build %u, loader %06X", mine > 1 ? " again" : "", getGameVersion(), getHookVersion());
+    logf("Dragon Mode 1.0.1: scripts run%s, game build %u, loader %06X", mine > 1 ? " again" : "", getGameVersion(), getHookVersion());
     keys::start();
     if (mine > 1) menu::shut(), dragon::off();
     double last = util::now(), since = 0, hello = 0, armed = 0, started = 0, report = 0;

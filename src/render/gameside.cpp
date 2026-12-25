@@ -22,7 +22,7 @@ enum List : int { Reset = 10, Blend = 23, Table = 36, Targets = 50, Indirect = 6
 enum Device : int { CreateList = 12, CreateConstants = 17, CreateListX = 73, DeviceSlots = 160 };
 // A view as the layers write it into the game's descriptor memory: a tag, then 62 bits and a kind.
 constexpr uint32_t kViewTag = 0x45495676u, kConstant = 1, kPlaced = 2;
-constexpr uint32_t kViewBytes = 32, kLooked = 16, kBlockBytes = 480, kFrameEntry = 55, kFrameAt = 1520;
+constexpr uint32_t kViewBytes = 32, kLooked = 16, kBlockBytes = 480;
 constexpr size_t kCameraAt = 192, kViewAt = 352, kBeforeAt = 416;
 constexpr uint32_t kLampBytes = 656;   // a lamp's own block: its place, how far it reaches, its view
 constexpr size_t kLampAt = 400, kLampHowAt = 412, kLampViewAt = 464;
@@ -33,7 +33,7 @@ std::atomic<Standing> g_standing{Standing::Waiting};
 std::atomic<const model::Body*> g_body{nullptr};
 std::atomic<bool> g_on{false};
 std::atomic<int> g_agree{0}, g_differ{0};
-std::atomic<uint32_t> g_blocks{0}, g_frames{0}, g_unseen{0}, g_lamps{0}, g_asked{0}, g_again{0}, g_old{0};
+std::atomic<uint32_t> g_blocks{0}, g_frames{0}, g_unseen{0}, g_lamps{0}, g_asked{0}, g_again{0};
 
 // ---- reading memory that may go away -------------------------------------------------------------------------------
 bool copied(uint64_t from, void* to, size_t n) {
@@ -103,8 +103,9 @@ bool inView(const float m[4][4], const float p[3], float radius) {
 struct Posed { pose::Wish wish; std::vector<pose::Place> skins; };
 struct Stage {
     SRWLOCK lock = SRWLOCK_INIT;
-    struct Asked { uint64_t at = 0; double when = -1; uint32_t number = 0, phase = 0; Block block{}; } asked[16];
+    struct Asked { double when = -1; uint32_t number = 0; Block block{}; } asked[4];   // the newest pictures
     unsigned next = 0;
+    bool still = false;
     bool has = false, hasLast = false;
     Posed now, last;
     std::vector<pose::Place> places, a, b;
@@ -119,16 +120,15 @@ double clockMs() {
     return double(t.QuadPart) * each;
 }
 // Was this picture asked for already, by another list of the same frame? The camera's numbers differ from frame to frame, by the
-// small shift of the picture at least. Should they not, its block lies elsewhere in the next frame, which also comes later.
-// Some lists still hold the block of an earlier frame: once a newer picture of the same camera was asked for, that one is old.
-Stage::Asked* askedIn(Stage& s, const Block& b, uint64_t at, uint32_t phase, double now, bool* old) {
-    for (Stage::Asked& a : s.asked) {
-        const double age = now - a.when;
-        if (a.when < 0 || age > 120.0 || memcmp(&a.block, &b, sizeof b)) continue;
-        if (age < (a.at == at ? 20.0 : 6.0) || (phase && a.phase == phase && age < 50.0)) return &a;
-        for (const Stage::Asked& n : s.asked)
-            if (n.when > a.when && memcmp(&n.block, &b, sizeof b) && std::fabs(n.block.view[0][0] - b.view[0][0]) < 0.01f && std::fabs(n.block.camera[0] - b.camera[0]) + std::fabs(n.block.camera[1] - b.camera[1]) < 20.f) *old = true;
-    }
+// small shift of the picture at least; it takes eight frames or more until one comes back, and only the newest four are kept.
+// Should they ever stay the same, the time tells one frame from the next.
+Stage::Asked* askedIn(Stage& s, const Block& b, double now) {
+    const Stage::Asked& newest = s.asked[(s.next - 1) & 3];
+    for (Stage::Asked& a : s.asked)
+        if (a.when >= 0 && !memcmp(&a.block, &b, sizeof b)) {
+            if (now - a.when < (s.still && &a == &newest ? 6.0 : 150.0)) return &a;
+        }
+    s.still = newest.when >= 0 && !memcmp(&newest.block, &b, sizeof b);
     return nullptr;
 }
 bool posed(Stage& s, const model::Body& body) {
@@ -173,18 +173,16 @@ void rowsOf(const model::Body& body, const pose::Wish& w, const Block& b, float 
     }
 }
 
-uint32_t made(const model::Body& body, const Block& block, uint64_t blockAt, host::Kind kind, uint32_t phase, const float* how = nullptr, bool* old = nullptr) {
+uint32_t made(const model::Body& body, const Block& block, host::Kind kind, const float* how = nullptr) {
     const bool surface = kind == host::Kind::Surface;
     Stage& s = g_stage;
     AcquireSRWLockExclusive(&s.lock);
     uint32_t number = 0;
     // One order for the picture of a frame. A later list with the same view gets the same one: it counts once, wherever it is drawn first.
     const double now = surface ? clockMs() : 0;
-    if (Stage::Asked* const earlier = surface ? askedIn(s, block, blockAt, phase, now, old) : nullptr) {
+    if (Stage::Asked* const earlier = surface ? askedIn(s, block, now) : nullptr) {
         number = earlier->number;
         g_again.fetch_add(1, std::memory_order_relaxed);
-    } else if (surface && *old) {
-        g_old.fetch_add(1, std::memory_order_relaxed);
     } else if (posed(s, body)) {
         const pose::Wish& w = s.now.wish;
         host::Shot shot;
@@ -205,7 +203,7 @@ uint32_t made(const model::Body& body, const Block& block, uint64_t blockAt, hos
                 shot.then = &s.b;
             }
             shot.now = &s.a;
-            rowsOf(body, w, block, float((phase + 19) & 63), shot.rows);
+            rowsOf(body, w, block, float(s.next & 63), shot.rows);
             if (how) memcpy(shot.rows[8], how, 16);
             number = host::offer(shot);
         } else if (surface) {
@@ -213,8 +211,8 @@ uint32_t made(const model::Body& body, const Block& block, uint64_t blockAt, hos
         }
         if (surface) {
             s.last = s.now, s.hasLast = true;
-            Stage::Asked& a = s.asked[s.next++ & 15];
-            a.at = blockAt, a.when = now, a.number = number, a.phase = phase, a.block = block;
+            Stage::Asked& a = s.asked[s.next++ & 3];
+            a.when = now, a.number = number, a.block = block;
             g_asked.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -276,6 +274,14 @@ uint64_t constantsOf(const State& s, uint32_t bytes) {
     }
     return 0;
 }
+// The camera of a draw, or the sun's view of a shadow map: the first block of its size in table 1. Table 2 has it too, but not for every draw, and behind the end of
+// a table lie leftovers of earlier frames and of other cameras, which look just the same.
+uint64_t cameraOf(const State& s) {
+    View v;
+    for (uint32_t k = 0; s.tables[1] && k < kLooked; ++k)
+        if (viewAt(s.tables[1] + uint64_t(kViewBytes) * k, &v) && v.kind == kConstant && v.size == kBlockBytes) return v.address;
+    return 0;
+}
 void afterLamp(void* list, State& s, const model::Body& body) {
     if (!s.lampRepeats && (s.lampTries >= 24 || s.lampCount >= 8)) return;
     const uint64_t at = constantsOf(s, kLampBytes);
@@ -290,7 +296,7 @@ void afterLamp(void* list, State& s, const model::Body& body) {
     if (s.lampCount >= 8) return;
     s.lamps[s.lampCount++] = at, s.lamp = at;
     g_lamps.fetch_add(1, std::memory_order_relaxed);
-    if (const uint32_t number = made(body, l.from, at, host::Kind::Lamp, 0, l.how)) s.lampNumber = number, s.lampRepeats = 3, send(list, s, number);
+    if (const uint32_t number = made(body, l.from, host::Kind::Lamp, l.how)) s.lampNumber = number, s.lampRepeats = 3, send(list, s, number);
 }
 void afterDraw(void* list) {
     if (!active()) return;
@@ -302,7 +308,7 @@ void afterDraw(void* list) {
     if (!surface && !shadow) return;
     if (shadow) afterLamp(list, s, *body);
     if (!s.repeats && (s.tries >= 24 || s.doneCount >= 8 || (surface && s.doneCount))) return;
-    const uint64_t at = constantsOf(s, kBlockBytes);
+    const uint64_t at = cameraOf(s);
     if (!at) { ++s.tries; return; }
     if (s.repeats > 0) {   // the first draws may have drawn nothing on the card: the marker comes again, behind the same view only
         if (at == s.block) { --s.repeats, send(list, s, s.number); return; }
@@ -316,18 +322,8 @@ void afterDraw(void* list) {
     else return;
     s.block = at;
     g_blocks.fetch_add(1, std::memory_order_relaxed);
-    uint32_t phase = 0;   // counts the small shifts of the picture, for the grain only: it is not a frame number
-    if (surface) {
-        for (uint64_t t : s.tables) {
-            View v;
-            if (t && viewAt(t + uint64_t(kViewBytes) * kFrameEntry, &v) && v.kind == kPlaced && copied(v.address + kFrameAt, &phase, 4) && phase && phase < 64) break;
-            phase = 0;
-        }
-        g_frames.fetch_add(1, std::memory_order_relaxed);
-    }
-    bool old = false;
-    const uint32_t number = made(*body, b, at, surface ? host::Kind::Surface : host::Kind::Sun, phase, nullptr, &old);
-    if (old) { --s.doneCount, ++s.tries; return; }   // the right one may still come in this list
+    if (surface) g_frames.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t number = made(*body, b, surface ? host::Kind::Surface : host::Kind::Sun);
     if (!number) return;
     s.number = number, s.repeats = 3;
     send(list, s, number);
@@ -434,7 +430,7 @@ void set(bool on) {
 }
 std::string report() {
     char text[300];
-    snprintf(text, sizeof text, "pictures asked %u, again %u, of an earlier frame %u, views as expected %d, other %d, camera blocks %u, lamps %u, lists %u, out of the picture %u", g_asked.load(), g_again.load(), g_old.load(), g_agree.load(), g_differ.load(), g_blocks.load(), g_lamps.load(), g_frames.load(), g_unseen.load());
+    snprintf(text, sizeof text, "pictures asked %u, again %u, views as expected %d, other %d, camera blocks %u, lamps %u, lists %u, out of the picture %u", g_asked.load(), g_again.load(), g_agree.load(), g_differ.load(), g_blocks.load(), g_lamps.load(), g_frames.load(), g_unseen.load());
     return text;
 }
 }  // namespace gameside
