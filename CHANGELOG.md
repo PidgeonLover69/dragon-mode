@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4
+
+- Works together with Snowfall, from version 1.0.2 of that mod on. The warning is gone.
+- The way the mod puts itself between the game and the graphics driver is new. Two mods that draw into the picture could lead each other in a circle there; now each one leaves the other in its place.
+- Fixed: when another mod had come first and both were loaded late, the mod could not find the game's graphics and said that it was loaded too late.
+
 ## 1.0.3
 
 - Fixed: at some starts the mod was loaded a moment after the game had set up its graphics, waited for good and said "cannot be drawn on this setup". It now finds the graphics that are already there. This also helps when it is loaded while you play.

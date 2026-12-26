@@ -1,5 +1,5 @@
 // Loading late: the layer and the game have their devices before the mod starts, or another mod takes the call over
-// afterwards. One case for each run: normal, late, taken, foreign. On Windows' software renderer.
+// afterwards. One case for each run: normal, late, taken, beside, foreign. On Windows' software renderer.
 #include "../src/drawing.h"
 #include "../src/log.h"
 #include "../src/render/gameside.h"
@@ -52,6 +52,7 @@ int main(int, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string how = argv[1];
     printf("---- %s\n", how.c_str());
+    const bool late = how == "late" || how == "beside";
     for (void*& p : g_deviceTable) p = nullptr;
     g_deviceTable[1] = (void*)&addRef, g_deviceTable[2] = (void*)&releaseDevice, g_deviceTable[9] = (void*)&createAllocator, g_deviceTable[12] = (void*)&createList, g_deviceTable[17] = (void*)&view;
     g_listTable[1] = (void*)&addRef, g_listTable[2] = (void*)&releaseList, g_listTable[9] = (void*)&closeList, g_listTable[10] = (void*)&resetList, g_listTable[23] = (void*)&blend;
@@ -68,7 +69,12 @@ int main(int, char** argv) {
     };
     const auto game = [&](void** d) { const uint32_t p[64] = {0x20004}; NEED(reinterpret_cast<Create>(*slot)(nullptr, p, &__uuidof(ID3D12Device), d) == 0); };
     void *device = nullptr, *old = nullptr;
-    if (how == "late") layer(), game(&device), createList(nullptr, 0, 0, nullptr, nullptr, nullptr, &old);
+    if (late) layer(), game(&device), createList(nullptr, 0, 0, nullptr, nullptr, nullptr, &old);
+    if (how == "beside") {   // another mod came first and holds the call
+        const HMODULE m = LoadLibraryW(L"build\\tests\\late_other.dll");
+        NEED(m); if (!m) return 1;
+        reinterpret_cast<void (*)(void*)>(GetProcAddress(m, "next"))(reinterpret_cast<void*>(&createDevice)), *slot = reinterpret_cast<void*>(GetProcAddress(m, "call"));
+    }
     drawing::start(image, 1794606036u);
     Sleep(300);
     if (how == "normal") layer(), game(&device);
@@ -89,7 +95,7 @@ int main(int, char** argv) {
     } else {
         NEED(!why); NEED(host::ready()); NEED(g_device.refs == 1); NEED(host::seen());
         NEED(g_asked - asked == (how == "normal" ? 0 : 2));
-        NEED(g_lists == (how == "late" ? 1 : 0));   // the look left nothing behind
+        NEED(g_lists == (late ? 1 : 0));   // the look left nothing behind
         if (old) {   // a list made before the mod is met too
             gameside::set(true);
             const auto entry = g_listTable[10];

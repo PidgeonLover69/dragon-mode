@@ -1,5 +1,5 @@
 # Puts the download together: dist\DragonMode-Windows-v<version>.zip and its SHA-256. First build.bat; assets\dragon.drg has to be there.
-param([string]$Version = '1.0.3')
+param([string]$Version = '1.0.4')
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $stage = Join-Path $here 'build\pack'

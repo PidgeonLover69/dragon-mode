@@ -34,16 +34,14 @@ enum List : int { Reset = 10, ClearState = 11, DrawInstanced = 12, DrawIndexed =
                   RootC = 29, RootG = 30, TableC = 31, TableG = 32, ConstC = 33, ConstG = 34, ConstsC = 35, ConstsG = 36, CbvC = 37, CbvG = 38, SrvC = 39, SrvG = 40, UavC = 41, UavG = 42,
                   Indices = 43, Targets = 46, Indirect = 59, Pipeline1 = 75, Mesh = 79, ListSlots = 80 };
 enum Device : int { CreateList = 12, CreateRtv = 20, CreateDsv = 21, CreateSignature = 41, CreateList1 = 51, DeviceSlots = 52 };
-// Closed lists share one table. With a real driver an open list has a table of its own inside the list, filled at the reset
-// with the driver's functions; it stays the same until the list is closed. So the shared table is watched for resets, and at
-// a reset the list's own table is taken, only while a dragon is there. The software renderer has the shared table alone.
-struct Lists {
-    slots::Tables shared{ListSlots};
-    void* original(void* list, int slot) const;
-};
-Lists g_lists;
+// Closed lists share one table. With a real driver an open list has a table of its own inside the list, with other functions;
+// it stays the same until the list is closed. So the shared table is watched for resets, and at a reset the list's own table is
+// taken, only while a dragon is there. The software renderer has the shared table alone. slots.h says how that goes together
+// with other mods.
+slots::Tables g_lists(ListSlots);
+template <class F> slots::Next<F> wasOf(void* list, int slot) { return slots::next<F>(g_lists, list, slot); }
 slots::Tables g_devices(DeviceSlots);
-template <class F, class T> F was(const T& t, void* self, int slot) { return reinterpret_cast<F>(t.original(self, slot)); }
+template <class F> F was(const slots::Tables& t, void* self, int slot) { return reinterpret_cast<F>(t.original(self, slot)); }
 
 // ---- targets by handle ---------------------------------------------------------------------------------------------
 struct Target { DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; uint32_t width = 0, height = 0; };
@@ -79,7 +77,6 @@ struct Side {
     }
 };
 struct State {
-    struct Own* own = nullptr;   // the table outside every module this list was last seen with
     bool good = false, drew = false;
     Side side[2];   // 0 graphics, 1 compute
     ID3D12DescriptorHeap* heaps[2] = {};
@@ -102,7 +99,7 @@ struct State {
     }
 };
 std::atomic<bool> g_track{false}, g_scout{false}, g_wanted{false};
-std::atomic<uint32_t> g_refused{0}, g_calls[4];   // for the log: own tables taken, targets, targets on a followed list, lists begun
+std::atomic<uint32_t> g_calls[4];   // for the log: lists that cannot be followed, targets, targets on a followed list, lists begun
 SRWLOCK g_stateLock = SRWLOCK_INIT;
 std::unordered_map<void*, State*> g_states;
 struct Near { void* list = nullptr; State* state = nullptr; };
@@ -125,74 +122,21 @@ State* find(void* list, bool make = false) {
     if (s) t_near[t_next++ & 3] = {list, s};
     return s;
 }
-// What stood in a table outside every module. Kept for each table, not for each list: a tool may give one table to many lists.
-struct Own { void** table = nullptr; void* was[ListSlots] = {}; };
-SRWLOCK g_ownLock = SRWLOCK_INIT;
-std::unordered_map<void**, Own*> g_owns;
-Own* ownOf(void** table, bool make) {
-    AcquireSRWLockShared(&g_ownLock);
-    const auto it = g_owns.find(table);
-    Own* o = it != g_owns.end() ? it->second : nullptr;
-    ReleaseSRWLockShared(&g_ownLock);
-    if (o || !make) return o;
-    AcquireSRWLockExclusive(&g_ownLock);
-    Own*& slot = g_owns[table];
-    if (!slot) slot = new Own, slot->table = table;
-    o = slot;
-    ReleaseSRWLockExclusive(&g_ownLock);
-    return o;
-}
-void* Lists::original(void* list, int slot) const {
-    if (shared.knows(list)) return shared.original(list, slot);
-    void** const table = *static_cast<void***>(list);
-    const State* s = find(list);
-    const Own* o = s && s->own && s->own->table == table ? s->own : ownOf(table, false);
-    return o && o->was[slot] ? o->was[slot] : shared.original(list, slot);
-}
 extern const slots::Hook kListHooks[];
 extern const int kListHookCount;
-bool plainMemory(void** table) {   // private, there, and may be written: else the list is left alone
-    MEMORY_BASIC_INFORMATION m{};
-    const auto from = reinterpret_cast<uintptr_t>(table);
-    return VirtualQuery(table, &m, sizeof m) && m.State == MEM_COMMIT && m.Type == MEM_PRIVATE && !(m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (m.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) &&
-           from + ListSlots * sizeof(void*) <= reinterpret_cast<uintptr_t>(m.BaseAddress) + m.RegionSize;
-}
-bool enter(void* list, State& s) {   // this mod's functions into the table the open list has; false: it cannot be followed
-    if (g_lists.shared.knows(list)) return true;
-    void** const table = *static_cast<void***>(list);
-    if (!s.own || s.own->table != table) {
-        if (!plainMemory(table)) { ++g_refused; return false; }
-        s.own = ownOf(table, true), ++g_calls[0];
-    }
-    bool all = true;
-    for (int i = 0; i < kListHookCount && all; ++i) all = table[kListHooks[i].slot] == kListHooks[i].to;
-    if (all) return true;
-    AcquireSRWLockExclusive(&g_ownLock);
-    for (int i = 0; i < kListHookCount; ++i)
-        if (const slots::Hook& h = kListHooks[i]; table[h.slot] != h.to) s.own->was[h.slot] = table[h.slot], table[h.slot] = h.to;
-    ReleaseSRWLockExclusive(&g_ownLock);
-    return true;
-}
-void leave(void* list, State& s) {
-    void** const table = *static_cast<void***>(list);
-    if (!s.own || s.own->table != table) return;
-    AcquireSRWLockExclusive(&g_ownLock);
-    for (int i = 0; i < kListHookCount; ++i)
-        if (const slots::Hook& h = kListHooks[i]; table[h.slot] == h.to && s.own->was[h.slot]) table[h.slot] = s.own->was[h.slot];
-    ReleaseSRWLockExclusive(&g_ownLock);
-}
 State* follow(void* list) {
     if (!g_track.load(std::memory_order_relaxed)) return nullptr;
     State* s = find(list);
     return s && s->good ? s : nullptr;
 }
-void begun(void* list, ID3D12PipelineState* p) {
+void begun(void* list, ID3D12PipelineState* p, bool made = false) {
     const bool on = g_track.load(std::memory_order_relaxed);
     if (on) ++g_calls[3];
     State* s = find(list, on);
     if (!s) return;
-    if (!on) leave(list, *s);
-    s->begin(on && enter(list, *s), p);
+    const bool follows = on && g_lists.take(list, kListHooks, kListHookCount, made);
+    if (on && !follows) ++g_calls[0];
+    s->begin(follows, p);
 }
 
 // ---- the card -------------------------------------------------------------------------------------------------------
@@ -261,21 +205,21 @@ void setBack(ID3D12GraphicsCommandList* l, const Side& s, bool compute) {
     using Words = void(STDMETHODCALLTYPE*)(void*, UINT, UINT, const void*, UINT);
     using Root = void(STDMETHODCALLTYPE*)(void*, ID3D12RootSignature*);
     if (!s.root) return;
-    was<Root>(g_lists, l, compute ? RootC : RootG)(l, s.root);
+    wasOf<Root>(l, compute ? RootC : RootG)(l, s.root);
     for (UINT i = 0; i < s.top; ++i) {
         const Argument& a = s.args[i];
         switch (a.kind) {
-            case 1: was<Table>(g_lists, l, compute ? TableC : TableG)(l, i, D3D12_GPU_DESCRIPTOR_HANDLE{a.value}); break;
-            case 2: was<View>(g_lists, l, compute ? CbvC : CbvG)(l, i, a.value); break;
-            case 3: was<View>(g_lists, l, compute ? SrvC : SrvG)(l, i, a.value); break;
-            case 4: was<View>(g_lists, l, compute ? UavC : UavG)(l, i, a.value); break;
+            case 1: wasOf<Table>(l, compute ? TableC : TableG)(l, i, D3D12_GPU_DESCRIPTOR_HANDLE{a.value}); break;
+            case 2: wasOf<View>(l, compute ? CbvC : CbvG)(l, i, a.value); break;
+            case 3: wasOf<View>(l, compute ? SrvC : SrvG)(l, i, a.value); break;
+            case 4: wasOf<View>(l, compute ? UavC : UavG)(l, i, a.value); break;
             case 5: {
                 const uint64_t have = s.have[a.block];
                 for (UINT from = 0; from < 64;) {
                     if (!(have >> from & 1)) { ++from; continue; }
                     UINT to = from;
                     while (to < 64 && (have >> to & 1)) ++to;
-                    was<Words>(g_lists, l, compute ? ConstsC : ConstsG)(l, i, to - from, s.words[a.block] + from, from);
+                    wasOf<Words>(l, compute ? ConstsC : ConstsG)(l, i, to - from, s.words[a.block] + from, from);
                     from = to;
                 }
                 break;
@@ -308,40 +252,40 @@ void paint(ID3D12GraphicsCommandList* l, State& s, Order& o, uint32_t slot, ID3D
     if (g_timing.load(std::memory_order_relaxed) && c.clocks) clock = int(g_clock.fetch_add(1) % 64) * 2, g_clockKind[clock / 2] = uint8_t(o.kind), l->EndQuery(c.clocks.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(clock));
     if (surface) {
         ID3D12DescriptorHeap* own = c.views.Get();
-        was<HeapsF>(g_lists, l, Heaps)(l, 1, &own);
+        wasOf<HeapsF>(l, Heaps)(l, 1, &own);
     }
-    was<RootF>(g_lists, l, RootG)(l, c.root.Get());
-    was<PipelineF>(g_lists, l, Pipeline)(l, pso);
-    was<ViewF>(g_lists, l, CbvG)(l, 0, at);
-    was<ViewF>(g_lists, l, SrvG)(l, 1, c.vertices->GetGPUVirtualAddress());
-    was<ViewF>(g_lists, l, SrvG)(l, 2, at + kFrameBytes);
-    if (surface) was<TableF>(g_lists, l, TableG)(l, 3, c.views->GetGPUDescriptorHandleForHeapStart());
-    was<TopologyF>(g_lists, l, Topology)(l, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    if (surface) was<StencilF>(g_lists, l, Stencil)(l, kStencil);
+    wasOf<RootF>(l, RootG)(l, c.root.Get());
+    wasOf<PipelineF>(l, Pipeline)(l, pso);
+    wasOf<ViewF>(l, CbvG)(l, 0, at);
+    wasOf<ViewF>(l, SrvG)(l, 1, c.vertices->GetGPUVirtualAddress());
+    wasOf<ViewF>(l, SrvG)(l, 2, at + kFrameBytes);
+    if (surface) wasOf<TableF>(l, TableG)(l, 3, c.views->GetGPUDescriptorHandleForHeapStart());
+    wasOf<TopologyF>(l, Topology)(l, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (surface) wasOf<StencilF>(l, Stencil)(l, kStencil);
     const D3D12_INDEX_BUFFER_VIEW view{c.indices->GetGPUVirtualAddress(), c.indexBytes, DXGI_FORMAT_R32_UINT};
-    was<IndicesF>(g_lists, l, Indices)(l, &view);
+    wasOf<IndicesF>(l, Indices)(l, &view);
     for (const model::Draw& d : c.draws) {
         if (d.lod != o.lod) continue;
-        was<WordF>(g_lists, l, ConstG)(l, 4, d.material, 0);
-        was<DrawF>(g_lists, l, DrawIndexed)(l, d.count, 1, d.first, 0, 0);
+        wasOf<WordF>(l, ConstG)(l, 4, d.material, 0);
+        wasOf<DrawF>(l, DrawIndexed)(l, d.count, 1, d.first, 0, 0);
     }
     if (clock >= 0) {
         l->EndQuery(c.clocks.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(clock) + 1);
         l->ResolveQueryData(c.clocks.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(clock), 2, c.times.Get(), uint64_t(clock) * 8);
     }
     // everything back as it was
-    if (surface && s.heapCount) was<HeapsF>(g_lists, l, Heaps)(l, s.heapCount, s.heaps);
+    if (surface && s.heapCount) wasOf<HeapsF>(l, Heaps)(l, s.heapCount, s.heaps);
     setBack(l, s.side[0], false);
     if (surface) setBack(l, s.side[1], true);
     if (s.object) {
         ComPtr<ID3D12GraphicsCommandList4> l4;
-        if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&l4)))) was<ObjectF>(g_lists, l4.Get(), Pipeline1)(l4.Get(), s.object);
+        if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&l4)))) wasOf<ObjectF>(l4.Get(), Pipeline1)(l4.Get(), s.object);
     } else if (s.pipeline) {
-        was<PipelineF>(g_lists, l, Pipeline)(l, s.pipeline);
+        wasOf<PipelineF>(l, Pipeline)(l, s.pipeline);
     }
-    was<TopologyF>(g_lists, l, Topology)(l, s.topology);
-    was<IndicesF>(g_lists, l, Indices)(l, s.hasIndices ? &s.indices : nullptr);
-    if (surface) was<StencilF>(g_lists, l, Stencil)(l, s.stencil);
+    wasOf<TopologyF>(l, Topology)(l, s.topology);
+    wasOf<IndicesF>(l, Indices)(l, s.hasIndices ? &s.indices : nullptr);
+    if (surface) wasOf<StencilF>(l, Stencil)(l, s.stencil);
     g_drawn[int(o.kind)].fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -365,7 +309,7 @@ bool marked(ID3D12GraphicsCommandList* l, const float* f) {
     State* s = follow(l);
     if (!s || !s->drew || !s->side[0].root) {
         const State* any = find(l);
-        ++g_why[!any || (!any->own && !g_lists.shared.knows(l)) ? 0 : !any ? 1 : !any->good ? 2 : !any->drew ? 3 : 4];
+        ++g_why[!any || !g_lists.knows(l) ? 0 : !any ? 1 : !any->good ? 2 : !any->drew ? 3 : 4];
         return g_noState.fetch_add(1), true;
     }
     Key key;
@@ -381,28 +325,28 @@ bool marked(ID3D12GraphicsCommandList* l, const float* f) {
 
 // ---- the methods watched on a list ---------------------------------------------------------------------------------
 HRESULT STDMETHODCALLTYPE onReset(ID3D12GraphicsCommandList* l, ID3D12CommandAllocator* a, ID3D12PipelineState* p) {
-    const HRESULT hr = was<HRESULT(STDMETHODCALLTYPE*)(void*, ID3D12CommandAllocator*, ID3D12PipelineState*)>(g_lists, l, Reset)(l, a, p);
+    const HRESULT hr = wasOf<HRESULT(STDMETHODCALLTYPE*)(void*, ID3D12CommandAllocator*, ID3D12PipelineState*)>(l, Reset)(l, a, p);
     if (SUCCEEDED(hr)) begun(l, p);
     return hr;
 }
 void STDMETHODCALLTYPE onClearState(ID3D12GraphicsCommandList* l, ID3D12PipelineState* p) {
-    was<void(STDMETHODCALLTYPE*)(void*, ID3D12PipelineState*)>(g_lists, l, ClearState)(l, p);
+    wasOf<void(STDMETHODCALLTYPE*)(void*, ID3D12PipelineState*)>(l, ClearState)(l, p);
     if (State* s = follow(l)) s->begin(true, p);
 }
 void STDMETHODCALLTYPE onDraw(void* l, UINT a, UINT b, UINT c, UINT d) {
-    was<decltype(&onDraw)>(g_lists, l, DrawInstanced)(l, a, b, c, d);
+    wasOf<decltype(&onDraw)>(l, DrawInstanced)(l, a, b, c, d);
     if (State* s = follow(l)) s->drew = true;
 }
 void STDMETHODCALLTYPE onDrawIndexed(void* l, UINT a, UINT b, UINT c, INT d, UINT e) {
-    was<decltype(&onDrawIndexed)>(g_lists, l, DrawIndexed)(l, a, b, c, d, e);
+    wasOf<decltype(&onDrawIndexed)>(l, DrawIndexed)(l, a, b, c, d, e);
     if (State* s = follow(l)) s->drew = true;
 }
 void STDMETHODCALLTYPE onMesh(void* l, UINT x, UINT y, UINT z) {
-    was<decltype(&onMesh)>(g_lists, l, Mesh)(l, x, y, z);
+    wasOf<decltype(&onMesh)>(l, Mesh)(l, x, y, z);
     if (State* s = follow(l)) s->drew = true;
 }
 void STDMETHODCALLTYPE onIndirect(void* l, void* sig, UINT n, void* args, UINT64 at, void* count, UINT64 countAt) {
-    was<decltype(&onIndirect)>(g_lists, l, Indirect)(l, sig, n, args, at, count, countAt);
+    wasOf<decltype(&onIndirect)>(l, Indirect)(l, sig, n, args, at, count, countAt);
     State* s = follow(l);
     if (!s || s->drew) return;
     AcquireSRWLockShared(&g_viewLock);
@@ -412,35 +356,35 @@ void STDMETHODCALLTYPE onIndirect(void* l, void* sig, UINT n, void* args, UINT64
     if (draws) s->drew = true;
 }
 void STDMETHODCALLTYPE onTopology(void* l, D3D12_PRIMITIVE_TOPOLOGY t) {
-    was<decltype(&onTopology)>(g_lists, l, Topology)(l, t);
+    wasOf<decltype(&onTopology)>(l, Topology)(l, t);
     if (State* s = follow(l)) s->topology = t;
 }
 void STDMETHODCALLTYPE onViewports(void* l, UINT n, const D3D12_VIEWPORT* v) {
-    was<decltype(&onViewports)>(g_lists, l, Viewports)(l, n, v);
+    wasOf<decltype(&onViewports)>(l, Viewports)(l, n, v);
     if (State* s = follow(l)) s->view = n && v ? v[0] : D3D12_VIEWPORT{};
 }
 void STDMETHODCALLTYPE onBlend(ID3D12GraphicsCommandList* l, const FLOAT* f) {
     if (g_track.load(std::memory_order_relaxed) && marked(l, f)) return;
-    was<void(STDMETHODCALLTYPE*)(void*, const FLOAT*)>(g_lists, l, Blend)(l, f);
+    wasOf<void(STDMETHODCALLTYPE*)(void*, const FLOAT*)>(l, Blend)(l, f);
 }
 void STDMETHODCALLTYPE onStencil(void* l, UINT v) {
-    was<decltype(&onStencil)>(g_lists, l, Stencil)(l, v);
+    wasOf<decltype(&onStencil)>(l, Stencil)(l, v);
     if (State* s = follow(l)) s->stencil = v;
 }
 void STDMETHODCALLTYPE onPipeline(void* l, ID3D12PipelineState* p) {
-    was<decltype(&onPipeline)>(g_lists, l, Pipeline)(l, p);
+    wasOf<decltype(&onPipeline)>(l, Pipeline)(l, p);
     if (State* s = follow(l)) s->pipeline = p, s->object = nullptr;
 }
 void STDMETHODCALLTYPE onPipeline1(void* l, ID3D12StateObject* p) {
-    was<decltype(&onPipeline1)>(g_lists, l, Pipeline1)(l, p);
+    wasOf<decltype(&onPipeline1)>(l, Pipeline1)(l, p);
     if (State* s = follow(l)) s->object = p;
 }
 void STDMETHODCALLTYPE onBundle(void* l, void* b) {
-    was<decltype(&onBundle)>(g_lists, l, Bundle)(l, b);
+    wasOf<decltype(&onBundle)>(l, Bundle)(l, b);
     if (State* s = follow(l)) s->good = false;   // a bundle may change what this list has set
 }
 void STDMETHODCALLTYPE onHeaps(void* l, UINT n, ID3D12DescriptorHeap* const* h) {
-    was<decltype(&onHeaps)>(g_lists, l, Heaps)(l, n, h);
+    wasOf<decltype(&onHeaps)>(l, Heaps)(l, n, h);
     State* s = follow(l);
     if (!s) return;
     if (n > 2 || (n && !h)) { s->good = false; return; }
@@ -448,7 +392,7 @@ void STDMETHODCALLTYPE onHeaps(void* l, UINT n, ID3D12DescriptorHeap* const* h) 
     for (UINT i = 0; i < n; ++i) s->heaps[i] = h[i];
 }
 template <int Compute> void STDMETHODCALLTYPE onRoot(void* l, ID3D12RootSignature* r) {
-    was<decltype(&onRoot<Compute>)>(g_lists, l, Compute ? RootC : RootG)(l, r);
+    wasOf<decltype(&onRoot<Compute>)>(l, Compute ? RootC : RootG)(l, r);
     State* s = follow(l);
     if (!s || s->side[Compute].root == r) return;   // the same one again keeps its arguments
     s->side[Compute].clear();
@@ -464,11 +408,11 @@ Argument* argument(void* l, int compute, UINT i, State** out = nullptr) {
     return &d.args[i];
 }
 template <int Compute> void STDMETHODCALLTYPE onTable(void* l, UINT i, D3D12_GPU_DESCRIPTOR_HANDLE h) {
-    was<decltype(&onTable<Compute>)>(g_lists, l, Compute ? TableC : TableG)(l, i, h);
+    wasOf<decltype(&onTable<Compute>)>(l, Compute ? TableC : TableG)(l, i, h);
     if (Argument* a = argument(l, Compute, i)) a->kind = 1, a->value = h.ptr;
 }
 template <int Slot, int Compute, int What> void STDMETHODCALLTYPE onView(void* l, UINT i, D3D12_GPU_VIRTUAL_ADDRESS at) {
-    was<decltype(&onView<Slot, Compute, What>)>(g_lists, l, Slot)(l, i, at);
+    wasOf<decltype(&onView<Slot, Compute, What>)>(l, Slot)(l, i, at);
     if (Argument* a = argument(l, Compute, i)) a->kind = What, a->value = at;
 }
 void constants(void* l, int compute, UINT i, UINT n, const void* from, UINT at) {
@@ -482,19 +426,19 @@ void constants(void* l, int compute, UINT i, UINT n, const void* from, UINT at) 
     d.have[a->block] |= (n >= 64 ? ~0ull : (1ull << n) - 1) << at;
 }
 template <int Compute> void STDMETHODCALLTYPE onConst(void* l, UINT i, UINT v, UINT at) {
-    was<decltype(&onConst<Compute>)>(g_lists, l, Compute ? ConstC : ConstG)(l, i, v, at);
+    wasOf<decltype(&onConst<Compute>)>(l, Compute ? ConstC : ConstG)(l, i, v, at);
     constants(l, Compute, i, 1, &v, at);
 }
 template <int Compute> void STDMETHODCALLTYPE onConsts(void* l, UINT i, UINT n, const void* v, UINT at) {
-    was<decltype(&onConsts<Compute>)>(g_lists, l, Compute ? ConstsC : ConstsG)(l, i, n, v, at);
+    wasOf<decltype(&onConsts<Compute>)>(l, Compute ? ConstsC : ConstsG)(l, i, n, v, at);
     if (n && v) constants(l, Compute, i, n, v, at);
 }
 void STDMETHODCALLTYPE onIndices(void* l, const D3D12_INDEX_BUFFER_VIEW* v) {
-    was<decltype(&onIndices)>(g_lists, l, Indices)(l, v);
+    wasOf<decltype(&onIndices)>(l, Indices)(l, v);
     if (State* s = follow(l)) s->hasIndices = v != nullptr, s->indices = v ? *v : D3D12_INDEX_BUFFER_VIEW{};
 }
 void STDMETHODCALLTYPE onTargets(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rtv, BOOL oneRange, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
-    was<decltype(&onTargets)>(g_lists, l, Targets)(l, n, rtv, oneRange, dsv);
+    wasOf<decltype(&onTargets)>(l, Targets)(l, n, rtv, oneRange, dsv);
     if (g_track.load(std::memory_order_relaxed)) ++g_calls[1];
     State* s = follow(l);
     if (!s) return;
@@ -509,25 +453,25 @@ void STDMETHODCALLTYPE onTargets(void* l, UINT n, const D3D12_CPU_DESCRIPTOR_HAN
     }
 }
 
+// Right after its beginning a list has these set already.
+void noBlend(void* f, void* l) { reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, const FLOAT*)>(f)(l, nullptr); }
+void noStencil(void* f, void* l) { reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT)>(f)(l, 0); }
+void noViews(void* f, void* l) { reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const D3D12_VIEWPORT*)>(f)(l, 0, nullptr); }
+void noTargets(void* f, void* l) { reinterpret_cast<void(STDMETHODCALLTYPE*)(void*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE*)>(f)(l, 0, nullptr, FALSE, nullptr); }
 extern const slots::Hook kListHooks[] = {
-    {Reset, (void*)&onReset}, {ClearState, (void*)&onClearState}, {DrawInstanced, (void*)&onDraw}, {DrawIndexed, (void*)&onDrawIndexed}, {Topology, (void*)&onTopology},
-    {Viewports, (void*)&onViewports}, {Blend, (void*)&onBlend}, {Stencil, (void*)&onStencil}, {Pipeline, (void*)&onPipeline}, {Bundle, (void*)&onBundle}, {Heaps, (void*)&onHeaps},
-    {RootC, (void*)&onRoot<1>}, {RootG, (void*)&onRoot<0>}, {TableC, (void*)&onTable<1>}, {TableG, (void*)&onTable<0>}, {ConstC, (void*)&onConst<1>}, {ConstG, (void*)&onConst<0>},
-    {ConstsC, (void*)&onConsts<1>}, {ConstsG, (void*)&onConsts<0>}, {CbvC, (void*)&onView<CbvC, 1, 2>}, {CbvG, (void*)&onView<CbvG, 0, 2>}, {SrvC, (void*)&onView<SrvC, 1, 3>},
-    {SrvG, (void*)&onView<SrvG, 0, 3>}, {UavC, (void*)&onView<UavC, 1, 4>}, {UavG, (void*)&onView<UavG, 0, 4>}, {Indices, (void*)&onIndices}, {Targets, (void*)&onTargets},
-    {Indirect, (void*)&onIndirect}, {Pipeline1, (void*)&onPipeline1}, {Mesh, (void*)&onMesh}};
+    {Reset, (void*)&slots::Once<g_lists, &onReset>::call<Reset>}, {ClearState, (void*)&slots::Once<g_lists, &onClearState>::call<ClearState>}, {DrawInstanced, (void*)&slots::Once<g_lists, &onDraw>::call<DrawInstanced>}, {DrawIndexed, (void*)&slots::Once<g_lists, &onDrawIndexed>::call<DrawIndexed>}, {Topology, (void*)&slots::Once<g_lists, &onTopology>::call<Topology>},
+    {Viewports, (void*)&slots::Once<g_lists, &onViewports>::call<Viewports>, &noViews}, {Blend, (void*)&slots::Once<g_lists, &onBlend>::call<Blend>, &noBlend}, {Stencil, (void*)&slots::Once<g_lists, &onStencil>::call<Stencil>, &noStencil}, {Pipeline, (void*)&slots::Once<g_lists, &onPipeline>::call<Pipeline>}, {Bundle, (void*)&slots::Once<g_lists, &onBundle>::call<Bundle>}, {Heaps, (void*)&slots::Once<g_lists, &onHeaps>::call<Heaps>},
+    {RootC, (void*)&slots::Once<g_lists, &onRoot<1>>::call<RootC>}, {RootG, (void*)&slots::Once<g_lists, &onRoot<0>>::call<RootG>}, {TableC, (void*)&slots::Once<g_lists, &onTable<1>>::call<TableC>}, {TableG, (void*)&slots::Once<g_lists, &onTable<0>>::call<TableG>}, {ConstC, (void*)&slots::Once<g_lists, &onConst<1>>::call<ConstC>}, {ConstG, (void*)&slots::Once<g_lists, &onConst<0>>::call<ConstG>},
+    {ConstsC, (void*)&slots::Once<g_lists, &onConsts<1>>::call<ConstsC>}, {ConstsG, (void*)&slots::Once<g_lists, &onConsts<0>>::call<ConstsG>}, {CbvC, (void*)&slots::Once<g_lists, &onView<CbvC, 1, 2>>::call<CbvC>}, {CbvG, (void*)&slots::Once<g_lists, &onView<CbvG, 0, 2>>::call<CbvG>}, {SrvC, (void*)&slots::Once<g_lists, &onView<SrvC, 1, 3>>::call<SrvC>},
+    {SrvG, (void*)&slots::Once<g_lists, &onView<SrvG, 0, 3>>::call<SrvG>}, {UavC, (void*)&slots::Once<g_lists, &onView<UavC, 1, 4>>::call<UavC>}, {UavG, (void*)&slots::Once<g_lists, &onView<UavG, 0, 4>>::call<UavG>}, {Indices, (void*)&slots::Once<g_lists, &onIndices>::call<Indices>}, {Targets, (void*)&slots::Once<g_lists, &onTargets>::call<Targets>, &noTargets},
+    {Indirect, (void*)&slots::Once<g_lists, &onIndirect>::call<Indirect>}, {Pipeline1, (void*)&slots::Once<g_lists, &onPipeline1>::call<Pipeline1>}, {Mesh, (void*)&slots::Once<g_lists, &onMesh>::call<Mesh>}};
 extern const int kListHookCount = int(std::size(kListHooks));
-bool inImage(void* at) { MEMORY_BASIC_INFORMATION m{}; return VirtualQuery(at, &m, sizeof m) && m.Type == MEM_IMAGE; }
-void watchShared(ID3D12GraphicsCommandList* closed) {
-    if (inImage(*reinterpret_cast<void***>(closed))) g_lists.shared.take(closed, kListHooks, kListHookCount);
-}
-
 void listMade(IUnknown* made, bool open, ID3D12PipelineState* p) {
     ComPtr<ID3D12GraphicsCommandList6> l6;
     if (FAILED(made->QueryInterface(IID_PPV_ARGS(&l6))) || l6->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) return;
-    if (inImage(*reinterpret_cast<void***>(l6.Get()))) g_lists.shared.take(l6.Get(), kListHooks, kListHookCount);
-    if (open) begun(l6.Get(), p);
-    else if (g_track.load(std::memory_order_relaxed)) enter(l6.Get(), *find(l6.Get(), true));   // its first reset is seen
+    if (State* s = find(l6.Get())) s->good = false;   // of an older list in the same place
+    if (open) begun(l6.Get(), p, true);
+    else if (g_track.load(std::memory_order_relaxed)) g_lists.take(l6.Get(), kListHooks, kListHookCount, true, true);   // its first reset does not go through the shared table
 }
 HRESULT STDMETHODCALLTYPE onCreateList(void* d, UINT node, D3D12_COMMAND_LIST_TYPE type, void* a, ID3D12PipelineState* p, REFIID iid, void** out) {
     const HRESULT hr = was<decltype(&onCreateList)>(g_devices, d, CreateList)(d, node, type, a, p, iid, out);
@@ -606,11 +550,18 @@ struct Loader {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Fence> fence;
     uint64_t sent = 0;
+    // Made past every mod it shows the driver's functions for open lists. Once it is closed it leads to the shared table.
+    bool firstList() {
+        const auto create = reinterpret_cast<decltype(&onCreateList)>(g_devices.drivers(g_device.Get(), CreateList));
+        if (FAILED(create(g_device.Get(), 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)))) return false;
+        g_lists.learn(list.Get(), kListHooks, kListHookCount);
+        return SUCCEEDED(list->Close()) && g_lists.take(list.Get(), kListHooks, kListHookCount);
+    }
     bool begin() {
         D3D12_COMMAND_QUEUE_DESC q{};
         q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         return SUCCEEDED(g_device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue))) && SUCCEEDED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) &&
-               SUCCEEDED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list))) && SUCCEEDED(list->Close()) && (watchShared(list.Get()), true) &&
+               firstList() &&
                SUCCEEDED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
     }
     template <class F> bool run(F record) {
@@ -873,7 +824,7 @@ std::string report() {
     snprintf(text, sizeof text, "drawn %u, sun shadows %u, lamp shadows %u, waiting for a program %u, list not known %u (table %u, new %u, begun before %u, nothing drawn %u, no root %u, device %u) of %u markers for %u orders, other targets %u, late %u, card ms: picture %.3f, sun shadow %.3f, lamp shadow %.3f, most %.3f", g_drawn[0].load(), g_drawn[1].load(), g_drawn[2].load(), g_noProgram.load(), g_noState.load(), g_why[0].load(), g_why[1].load(), g_why[2].load(), g_why[3].load(), g_why[4].load(), g_why[5].load(), g_markers.load(), g_number.load(), g_noTargets.load(),
              g_late.load(), n[0] ? sum[0] / n[0] : 0.0, n[1] ? sum[1] / n[1] : 0.0, n[2] ? sum[2] / n[2] : 0.0, most);
     char more[200];
-    snprintf(more, sizeof more, "; PC lists: taken %u, refused %u, targets %u, followed %u, begun %u, %s", g_calls[0].load(), g_refused.load(), g_calls[1].load(), g_calls[2].load(), g_calls[3].load(), g_lists.shared.state(kListHooks, kListHookCount).c_str());
+    snprintf(more, sizeof more, "; PC lists: refused %u, targets %u, followed %u, begun %u, %s", g_calls[0].load(), g_calls[1].load(), g_calls[2].load(), g_calls[3].load(), g_lists.state().c_str());
     std::string met;
     for (int k = 0; k < 2; ++k) for (const Other& o : g_other[k]) if (o.what) met += std::string(met.empty() ? "; met instead:" : ",") + (k ? " lamp" : " sun") + " targets " + std::to_string(o.what >> 16 & 0x7FFF) + " depth " + std::to_string(o.what & 0xFFFF) + " " + std::to_string(o.size >> 16) + "x" + std::to_string(o.size & 0xFFFF) + " x" + std::to_string(o.n);
     return std::string(text) + more + met;

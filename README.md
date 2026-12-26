@@ -19,7 +19,7 @@ Dragon Mode does not include ViceHook. It was tested with version 0.3.2, built f
 ## Install
 
 1. Close the game.
-2. Download `DragonMode-Windows-v1.0.3.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
+2. Download `DragonMode-Windows-v1.0.4.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
 3. Open the zip and copy `DragonMode.asi` and the folder `DragonMode` into your `mods` folder, next to `ViceHook.dll`.
 4. Start the game. The first time, a line at the top says which button opens the menu.
 
@@ -68,6 +68,8 @@ Close the game, then delete `DragonMode.asi` and the folder `DragonMode` from yo
 
 Both on Windows 11 with a GeForce RTX 4090, driver 617.42, and ViceHook 0.3.2 built from its source. Other builds that load ViceHook should work, but nobody has tried them yet. AMD and Intel cards and changing the resolution while you play are not tested. If the mod does not understand a build, it says so and stays off.
 
+Dragon Mode 1.0.4 and Snowfall 1.0.2 were also tested together on that card, with vodka 0.7.7: change, flight, fire, landing, snow off and on, in both loading orders and with all mods loaded again while playing. These were short runs of a few minutes, by day, without frame generation.
+
 What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for each of its shadows, and on the processor about 0.4 milliseconds a frame while you are the dragon.
 
 ## Known faults
@@ -81,7 +83,8 @@ What it costs on that card: about 0.05 milliseconds for the dragon and 0.02 for 
 - Loading a save while you are the dragon turns you back into yourself. You can become the dragon again right after.
 - A quick press of LB may draw your weapon before the menu opens.
 - If the first try does nothing right after loading, wait a few seconds: the dragon is still being prepared.
-- Do not use it together with another mod that draws into the picture itself, such as Snowfall. In a test with early versions of both, the graphics card stopped and the game closed.
+- With Snowfall: use Dragon Mode 1.0.4 and Snowfall 1.0.2 or newer together, not older ones. In a test with early versions of both, the graphics card stopped and the game closed. Other mods that draw into the picture themselves have not been tried.
+- With Snowfall, snow also lies on the dragon, so in flight his back and wings are white from above.
 - While you are the dragon the game does not save by itself. It does again when you are yourself.
 
 ## When something fails

@@ -100,7 +100,7 @@ void scriptMain() {
     static unsigned runs = 0;
     const unsigned mine = ++runs;
     const uint32_t loader = getHookVersion();
-    logf("Dragon Mode 1.0.3: scripts run%s, game build %u, loader %u.%u.%u, program %s", mine > 1 ? " again" : "", getGameVersion(), loader >> 16, loader >> 8 & 255, loader & 255, program().c_str());
+    logf("Dragon Mode 1.0.4: scripts run%s, game build %u, loader %u.%u.%u, program %s", mine > 1 ? " again" : "", getGameVersion(), loader >> 16, loader >> 8 & 255, loader & 255, program().c_str());
     keys::start();
     if (mine > 1) menu::shut(), dragon::off();
     double last = util::now(), since = 0, hello = 0, armed = 0, started = 0, report = 0;

@@ -1,15 +1,15 @@
 1 VERSIONINFO
-FILEVERSION 1,0,3,0
-PRODUCTVERSION 1,0,3,0
+FILEVERSION 1,0,4,0
+PRODUCTVERSION 1,0,4,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "Dragon Mode"
-      VALUE "FileVersion", "1.0.3"
+      VALUE "FileVersion", "1.0.4"
       VALUE "ProductName", "Dragon Mode"
-      VALUE "ProductVersion", "1.0.3"
+      VALUE "ProductVersion", "1.0.4"
       VALUE "LegalCopyright", "Copyright (c) 2026 PidgeonLover. GPL-3.0. Dragon model by chengzijieczj, CC BY 4.0, changed."
     END
   END

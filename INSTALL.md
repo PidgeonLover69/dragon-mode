@@ -2,7 +2,7 @@
 
 ## Step by step
 
-1. **Download** `DragonMode-Windows-v1.0.3.zip` from https://github.com/PidgeonLover69/dragon-mode/releases/latest.
+1. **Download** `DragonMode-Windows-v1.0.4.zip` from https://github.com/PidgeonLover69/dragon-mode/releases/latest.
 2. **Close the game.**
 3. **Find your `mods` folder.** It is the folder with `ViceHook.dll` in it. Where it is depends on the PC build you use:
    - usually it is beside the program that starts the game, or one folder above it;
@@ -24,7 +24,7 @@
 5. **Start the game** and load into the world. A few seconds later a line on the screen says which button opens the menu.
 6. Go outdoors, on foot, and press **End**, or **LB** and **D-pad down** together.
 
-Other mods can stay where they are.
+Other mods can stay where they are. If you use Snowfall too, it has to be version 1.0.2 or newer.
 
 ## No ViceHook yet?
 
