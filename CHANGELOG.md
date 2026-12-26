@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.5
+
+- Fixed: when a build or another loader brought the mod in at the very start of the game, before ViceHook knew the game, the mod took it for an unknown version and stayed off. It now waits and starts when the game is known.
+- Fixed: after you were put down far away, the mod held you in place until the ground was loaded, even when the game itself moved you meanwhile (you died, a mission or a scene began, a save was loaded). The game now has the last word.
+
 ## 1.0.4
 
 - Works together with Snowfall, from version 1.0.2 of that mod on. The warning is gone.

@@ -19,7 +19,7 @@ Dragon Mode does not include ViceHook. It was tested with version 0.3.2, built f
 ## Install
 
 1. Close the game.
-2. Download `DragonMode-Windows-v1.0.4.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
+2. Download `DragonMode-Windows-v1.0.5.zip` from the [releases page](https://github.com/PidgeonLover69/dragon-mode/releases/latest).
 3. Open the zip and copy `DragonMode.asi` and the folder `DragonMode` into your `mods` folder, next to `ViceHook.dll`.
 4. Start the game. The first time, a line at the top says which button opens the menu.
 

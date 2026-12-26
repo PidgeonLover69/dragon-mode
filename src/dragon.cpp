@@ -11,6 +11,7 @@
 #include "game.h"
 #include "menu.h"
 #include "guarded.h"
+#include "ground_wait.h"
 #include "settings.h"
 #include <mmsystem.h>
 #undef near
@@ -765,17 +766,26 @@ V3 freeSpot(V3 base, const Ped& p) {
     return base;
 }
 // Far from where you were, the ground may not be loaded yet: held in place until it is.
-struct Awaited { Ped who; V3 at; double until = 0; } g_awaited;
+// Never against the game: a respawn, a mission, a loaded save or a scene that moves you ends the wait at once.
+struct Awaited { Ped who; V3 at; double until = 0; bool held = false; } g_awaited;
 void awaitGround(double now) {
     if (!g_awaited.until) return;
-    const bool here = game::exists(g_awaited.who) && g_awaited.who == game::me();
-    if (here && !g_on && now < g_awaited.until && !ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(g_awaited.who)) {
+    groundwait::Seen s;
+    s.here = game::exists(g_awaited.who) && g_awaited.who == game::me(), s.on = g_on, s.now = now, s.until = g_awaited.until;
+    if (s.here) {
+        const V3 off = where(g_awaited.who) - g_awaited.at;
+        s.dead = ENTITY::IS_ENTITY_DEAD(g_awaited.who) != FALSE, s.mission = game::missionRuns(), s.dark = CAM::IS_SCREEN_FADED_OUT() != FALSE;
+        s.away = std::max(flat(off), off.z), s.loaded = ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(g_awaited.who) != FALSE;
+    }
+    if (groundwait::holds(s)) {
         ENTITY::FREEZE_ENTITY_POSITION(g_awaited.who, TRUE);
         STREAMING::REQUEST_COLLISION_AT_COORD(gv(g_awaited.at));
         game::teleport(g_awaited.who, gv(g_awaited.at));
+        g_awaited.held = true;
         return;
     }
-    if (here && !g_on) ENTITY::FREEZE_ENTITY_POSITION(g_awaited.who, FALSE);
+    if (groundwait::letGo(s, g_awaited.held)) ENTITY::FREEZE_ENTITY_POSITION(g_awaited.who, FALSE);
+    if (s.here && groundwait::takenOver(s)) util::log("%s: the wait for ground ended, the game moved you (%.0f m, dead %d, mission %d, dark %d)", "dragon", s.away, int(s.dead), int(s.mission), int(s.dark));
     g_awaited = Awaited{};
 }
 void putDown(const Ped& p) {
@@ -790,7 +800,7 @@ void putDown(const Ped& p) {
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, gv(to + V3{0, 0, 1.04f}), FALSE, FALSE, FALSE, 0.f);
     ENTITY::SET_ENTITY_VELOCITY(p, gv({}));
     ENTITY::SET_ENTITY_HEADING(p, g_f.yaw);
-    if (!here1 && far >= 150.f && p == game::me()) g_awaited = {p, to + V3{0, 0, 1.04f}, util::now() + 12.0};
+    if (!here1 && far >= 150.f && p == game::me() && !ENTITY::IS_ENTITY_DEAD(p)) g_awaited = {p, to + V3{0, 0, 1.04f}, util::now() + 12.0};
     util::log("dragon: put down at %.1f %.1f %.1f, %.0f m from the dragon (%s)", to.x, to.y, to.z, far, here1 ? "below it" : g_dryOk ? "the last dry land" : "where it began");
 }
 void healthBack(const Ped& p) {
