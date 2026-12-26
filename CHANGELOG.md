@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Fixed: at some starts the mod was loaded a moment after the game had set up its graphics, waited for good and said "cannot be drawn on this setup". It now finds the graphics that are already there. This also helps when it is loaded while you play.
+- When that is not possible it says so: "Dragon Mode was loaded too late. Close the game and start it again."
+- The log names the graphics card, its driver, the program and the version of ViceHook.
+
 ## 1.0.2
 
 - Fixed: the camera could jump right up to the body and stay there. The game had gone back to its own camera, which follows you inside the dragon. The mod now takes the picture back at once.

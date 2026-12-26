@@ -55,14 +55,18 @@ bool load() {
 }
 
 DWORD WINAPI worker(void*) {
-    for (int i = 0; i < 60000 && gameside::standing() == gameside::Standing::Waiting; ++i) gameside::watch(g_image, g_build), Sleep(gameside::standing() == gameside::Standing::Waiting && i > 2000 ? 20 : 1);
+    for (int i = 0; !g_want && gameside::standing() == gameside::Standing::Waiting; ++i) gameside::watch(g_image, g_build), Sleep(gameside::standing() == gameside::Standing::Waiting && i > 2000 ? 20 : 1);
+    const bool late = gameside::standing() == gameside::Standing::Waiting;   // the scripts run, so the game has its device
+    if (late) gameside::lookForDevice();
     if (gameside::standing() == gameside::Standing::Watching) {   // the game has its device, so the layer made one before
         logf("drawing: the game has its graphics device");
         for (int i = 0; i < 100 && !host::seen(); ++i) Sleep(1);
         if (!host::seen()) host::lookForDevice();
+        logf("drawing: %s", host::card().c_str());
     }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     while (!g_want) Sleep(100);
+    for (int i = 0; i < 100 && gameside::standing() == gameside::Standing::Watching && !gameside::understood(); ++i) Sleep(20);   // its first views are read back
     if (!why() && host::seen()) {
         g_theCell.state = 1;
         const bool ok = load();
@@ -97,8 +101,8 @@ const char* why() {
     if (g_failed) return g_failed;
     switch (gameside::standing()) {
         case gameside::Standing::Unknown: return "Dragon Mode: this version of the game is not supported, so the mod stays off.";
-        case gameside::Standing::Late: return "Dragon Mode: it was loaded too late. Restart the game.";
-        case gameside::Standing::Waiting: return "Dragon Mode: the dragon cannot be drawn on this setup, so the mod stays off.";
+        case gameside::Standing::Late: return "Dragon Mode was loaded too late. Close the game and start it again.";
+        case gameside::Standing::Waiting: return "Dragon Mode: not ready yet. Try again in a moment.";
         case gameside::Standing::Watching: break;
     }
     if (!host::seen() || !gameside::understood()) return "Dragon Mode: the dragon cannot be drawn on this setup, so the mod stays off.";

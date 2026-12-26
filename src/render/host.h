@@ -23,6 +23,7 @@ void watchDevices();                                // from now on every new dev
 void adopt(void* device);                           // an ID3D12Device made before
 bool seen();                                        // a device is known
 void lookForDevice();                               // it was made before anyone watched
+std::string card();                                 // for the log
 bool load(const model::Body& body, std::string* why);   // pictures and mesh onto the card; waits, so from a thread of its own
 bool ready();
 void work();                                        // makes programs that were asked for; from the same thread

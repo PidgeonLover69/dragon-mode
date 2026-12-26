@@ -76,6 +76,20 @@ void quiet() {   // while a new button is asked for, the buttons do nothing in t
                                    0xB2F377E8u, 0x07CE1E61u, 0xF84FA74Fu, 0xAC4BD4F1u, 0x9959A6F0u, 0x4CF871D0u, 0xD2EE3B1Eu, 0x972F8D1Eu, 0xCEE12B50u};
     for (uint32_t c : all) for (int group : {0, 2}) PAD::DISABLE_CONTROL_ACTION(group, c, TRUE);
 }
+std::string program() {   // its name without the folder, and its version
+    wchar_t path[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, path, MAX_PATH - 1);
+    const wchar_t* const slash = wcsrchr(path, L'\\');
+    char name[300] = "";
+    WideCharToMultiByte(CP_UTF8, 0, slash ? slash + 1 : path, -1, name, sizeof name - 1, nullptr, nullptr);
+    std::string s = name;
+    const HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));
+    const HGLOBAL h = r ? LoadResource(nullptr, r) : nullptr;
+    const uint32_t* const w = h ? static_cast<const uint32_t*>(LockResource(h)) : nullptr;
+    for (DWORD i = 0; w && i + 4 <= SizeofResource(nullptr, r) / 4; ++i)
+        if (w[i] == 0xFEEF04BDu) { s += " " + std::to_string(w[i + 2] >> 16) + "." + std::to_string(w[i + 2] & 0xFFFF) + "." + std::to_string(w[i + 3] >> 16) + "." + std::to_string(w[i + 3] & 0xFFFF); break; }
+    return s;
+}
 std::string opens() {
     const settings::Values& v = settings::now;
     const std::string k = v.menuKey ? buttons::keyName(v.menuKey) : "", p = v.menuPad ? buttons::padName(v.menuPad) : "";
@@ -85,7 +99,8 @@ std::string opens() {
 void scriptMain() {
     static unsigned runs = 0;
     const unsigned mine = ++runs;
-    logf("Dragon Mode 1.0.2: scripts run%s, game build %u, loader %06X", mine > 1 ? " again" : "", getGameVersion(), getHookVersion());
+    const uint32_t loader = getHookVersion();
+    logf("Dragon Mode 1.0.3: scripts run%s, game build %u, loader %u.%u.%u, program %s", mine > 1 ? " again" : "", getGameVersion(), loader >> 16, loader >> 8 & 255, loader & 255, program().c_str());
     keys::start();
     if (mine > 1) menu::shut(), dragon::off();
     double last = util::now(), since = 0, hello = 0, armed = 0, started = 0, report = 0;

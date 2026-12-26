@@ -2,7 +2,7 @@
 
 ## Step by step
 
-1. **Download** `DragonMode-Windows-v1.0.2.zip` from https://github.com/PidgeonLover69/dragon-mode/releases/latest.
+1. **Download** `DragonMode-Windows-v1.0.3.zip` from https://github.com/PidgeonLover69/dragon-mode/releases/latest.
 2. **Close the game.**
 3. **Find your `mods` folder.** It is the folder with `ViceHook.dll` in it. Where it is depends on the PC build you use:
    - usually it is beside the program that starts the game, or one folder above it;
@@ -66,6 +66,7 @@ Close the game and delete `DragonMode.asi` and the folder `DragonMode`.
 | No line about Dragon Mode at all | ViceHook is not running. Is there a new `ViceHook.log` in the `mods` folder? If not, set up ViceHook first. If there is one, is `DragonMode.asi` really beside `ViceHook.dll`? |
 | "The file dragon.drg is missing" or "damaged" | Copy the folder `DragonMode` from the zip again, the whole folder. |
 | "This version of the game is not supported" | The mod knows one version of the game and stays off with any other. |
+| "Dragon Mode was loaded too late" | Close the game and start it again. The mod has to be in the `mods` folder before the game starts. |
 | "The dragon cannot be drawn on this setup" | Your build works in a way the mod does not know. It stays off so that nothing breaks. Please [send the log](https://github.com/PidgeonLover69/dragon-mode/issues). |
 | "Too narrow here" | Step into the open, or make the dragon smaller in the menu. |
 | The menu button does something else too | Change it, see above. |

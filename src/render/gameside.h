@@ -9,6 +9,7 @@
 namespace gameside {
 enum class Standing { Waiting, Watching, Unknown, Late };
 void watch(uint8_t* image, uint32_t build);   // puts itself before the game's device call; again until it is not Waiting
+void lookForDevice();                         // the game runs and its call was never met: asks for the device it already has
 Standing standing();
 bool understood();                            // the layer's records read as expected
 void show(const model::Body* body);           // ready to be drawn

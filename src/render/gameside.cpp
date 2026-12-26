@@ -5,6 +5,7 @@
 #include "slots.h"
 
 #include <windows.h>
+#include <d3d12.h>
 
 #include <algorithm>
 #include <atomic>
@@ -397,6 +398,7 @@ const slots::Hook kDeviceHooks[] = {{CreateList, (void*)&onCreateList}, {CreateL
 
 using CreateDeviceF = long (*)(void*, void*, const void*, void**);
 CreateDeviceF g_createDevice = nullptr;
+void** g_slot = nullptr;
 long onCreateDevice(void* adapter, void* params, const void* iid, void** out) {
     const long hr = g_createDevice(adapter, params, iid, out);
     if (hr >= 0 && out && *out) adopt(*out);
@@ -416,10 +418,36 @@ void watch(uint8_t* image, uint32_t build) {
     HMODULE in = nullptr;   // filled by the layer, whose code is in the program itself
     if (!to || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(to), &in)) return;
     if (reinterpret_cast<uint8_t*>(in) == image) { g_standing = Standing::Unknown; return; }
-    if (host::seen()) { g_standing = Standing::Late; return; }
-    g_createDevice = reinterpret_cast<CreateDeviceF>(to);
+    g_createDevice = reinterpret_cast<CreateDeviceF>(to), g_slot = slot;
     slots::write(slot, reinterpret_cast<void*>(&onCreateDevice));
     logf("drawing: waiting for the game's graphics device");
+}
+// The game made its device before this mod was loaded, or another mod took the call over later. The console has one device
+// per program and so does the layer: asking again gives the same one and makes nothing. Only for a layer in the program itself.
+void lookForDevice() {
+    if (g_standing != Standing::Waiting) return;
+    HMODULE in = nullptr;
+    void *device = nullptr, *again = nullptr, *allocator = nullptr, *list = nullptr;
+    const bool known = g_createDevice && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(g_createDevice), &in) && in == GetModuleHandleW(nullptr);
+    if (known) {
+        alignas(16) uint32_t params[64] = {0x00020004};   // the version of the interface; the layer reads no more
+        const auto release = [](void* o) { if (o) (*reinterpret_cast<unsigned long (***)(void*)>(o))[2](o); };
+        const bool one = g_createDevice(nullptr, params, &__uuidof(ID3D12Device), &device) >= 0 && device && g_createDevice(nullptr, params, &__uuidof(ID3D12Device), &again) >= 0 && again == device;
+        if (one) {
+            adopt(device);
+            // The game's lists are older too. They share one table, and an empty list leads to it.
+            void** const table = *static_cast<void***>(device);
+            const auto makeAllocator = reinterpret_cast<long (*)(void*, uint32_t, const void*, void**)>(table[9]);
+            const auto makeList = reinterpret_cast<decltype(&onCreateList)>(table[CreateList]);
+            if (makeAllocator(device, 0, &__uuidof(ID3D12CommandAllocator), &allocator) >= 0 && allocator && makeList(device, 0, 0, allocator, nullptr, &__uuidof(ID3D12GraphicsCommandList), &list) >= 0 && list)
+                (*reinterpret_cast<long (***)(void*)>(list))[9](list);   // closed
+        }
+        release(list), release(allocator), release(again), release(device);
+    }
+    void* const now = known ? *reinterpret_cast<void**>(g_slot) : nullptr;
+    logf("drawing: the game's device was made before this mod could see it (%s). Asked for again: %s", !g_createDevice ? "its call was never found" : now == reinterpret_cast<void*>(&onCreateDevice) ? "loaded late" : "the call was taken over by another mod or the layer",
+         !known ? "not possible here" : g_standing != Standing::Watching ? "not found" : list ? "found, with its lists" : "found, without its lists");
+    if (g_standing != Standing::Watching || !list) g_standing = Standing::Late;
 }
 Standing standing() { return g_standing; }
 bool understood() { return g_agree >= 16 && g_differ == 0; }
