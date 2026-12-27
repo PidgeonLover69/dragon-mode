@@ -14,6 +14,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iterator>
 
 using Microsoft::WRL::ComPtr;
@@ -27,10 +28,11 @@ static const char* kShader = R"(
 cbuffer A : register(b0) { float4 tint; };
 cbuffer B : register(b1) { uint a; uint b; uint c; float z; };
 Texture2D<float4> pic : register(t0);
+SamplerState smp : register(s0);
 struct V { float4 p : SV_Position; };
 V vs(uint i : SV_VertexID) { V v; float2 q = float2((i << 1) & 2, i & 2); v.p = float4(q * float2(2, -2) + float2(-1, 1), z, 1); return v; }
 struct O { float4 t0:SV_Target0; float4 t1:SV_Target1; float4 t2:SV_Target2; float4 t3:SV_Target3; float2 t4:SV_Target4; float4 t5:SV_Target5; };
-O ps(V v) { O o; float4 k = tint * pic.Load(int3(0,0,0)) + float4(a, b, c, 0) / 255.0; o.t0 = k; o.t1 = k; o.t2 = k; o.t3 = k; o.t4 = -10000; o.t5 = k; return o; }
+O ps(V v) { O o; float4 k = tint * pic.SampleLevel(smp, 0.5, 0) + float4(a, b, c, 0) / 255.0; o.t0 = k; o.t1 = k; o.t2 = k; o.t3 = k; o.t4 = -10000; o.t5 = k; return o; }
 )";
 static const char* kCompute = R"(RWByteAddressBuffer o : register(u0); cbuffer C : register(b0) { uint v; }; [numthreads(1,1,1)] void cs() { o.Store(0, v); })";
 
@@ -58,7 +60,9 @@ static long gReset(GameList*, void*, void*) { return 0; }
 static void gBlend(GameList* g_, const float* f) { g_->l->OMSetBlendFactor(f); }
 static void gTable(GameList*, uint32_t, uint64_t) {}
 static void gTargets(GameList* g_, uint32_t n, const uint64_t*, int, const uint64_t* dsv) { if (n) g_->l->OMSetRenderTargets(6, g_rtv, FALSE, &g_dsv); else g_->l->OMSetRenderTargets(0, nullptr, FALSE, dsv && *dsv == 10 ? &g_lampMap : dsv && *dsv ? &g_sun : nullptr); }
-static void gMesh(GameList* g_, uint32_t, uint32_t, uint32_t) { g_->l->DrawInstanced(3, 1, 0, 0); }
+// What a draw needs is set right before it, and other heaps may come between the draw and our marker.
+static std::function<void()> g_before, g_after;
+static void gMesh(GameList* g_, uint32_t, uint32_t, uint32_t) { if (g_before) g_before(); g_->l->DrawInstanced(3, 1, 0, 0); if (g_after) g_after(); }
 static long gCreateList(void*, uint32_t, uint32_t, void*, void*, const void*, void** out) { auto* n = new GameList{g_listTable, g_nextList, nullptr}; *out = n; return 0; }
 static void gCbv(void*, const uint64_t* d, uint64_t h) {
     const uint64_t bits = uint64_t(uint32_t(d[1])) << 47 | d[0]; uint32_t w[3] = {0x45495676u, uint32_t(bits), 1u << 30 | uint32_t(bits >> 32)}; memcpy(reinterpret_cast<void*>(h), w, 12);
@@ -85,7 +89,8 @@ extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = AGILITY; 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     const char* file = argc > 1 ? argv[1] : "dragon.drg";
-    const std::string pictures = argc > 2 ? argv[2] : "";
+    const bool wantDirect = argc > 2 && !strcmp(argv[2], "direct");   // the game's root signatures read their heaps directly
+    const std::string pictures = argc > 2 && !wantDirect ? argv[2] : "";
     const uint32_t W = 960, H = 540;
     ComPtr<ID3D12Debug1> dbg; OK(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg))); dbg->EnableDebugLayer(); dbg->SetEnableGPUBasedValidation(TRUE); dbg->SetEnableSynchronizedCommandQueueValidation(TRUE);
     host::watchDevices();
@@ -105,7 +110,9 @@ int main(int argc, char** argv) {
     const DXGI_FORMAT fm[6] = {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM};
     ComPtr<ID3D12DescriptorHeap> rh, dh, vh, vh2; D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 6}; OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rh)));
     hd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3}; OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&dh)));
-    hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE}; OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&vh)));
+    hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE}; OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&vh))); OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&vh2)));
+    ComPtr<ID3D12DescriptorHeap> sh, sh2; hd = {D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE}; OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&sh))); OK(g.d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&sh2)));
+    { D3D12_SAMPLER_DESC sd{D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP}; sd.MaxLOD = 9; for (auto& h : {sh, sh2}) g.d->CreateSampler(&sd, h->GetCPUDescriptorHandleForHeapStart()); }
     ComPtr<ID3D12Resource> rt[6]; const UINT rs = g.d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), vs = g.d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     for (int i = 0; i < 6; ++i) { rt[i] = g.texture(fm[i], W, H, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET); g_rtv[i] = {rh->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(i) * rs}; g.d->CreateRenderTargetView(rt[i].Get(), nullptr, g_rtv[i]); }
     auto depth = g.texture(DXGI_FORMAT_R32G8X24_TYPELESS, W, H, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -120,10 +127,13 @@ int main(int argc, char** argv) {
     D3D12_UNORDERED_ACCESS_VIEW_DESC ud{DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER}; ud.Buffer.NumElements = 64, ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW; g.d->CreateUnorderedAccessView(store.Get(), nullptr, &ud, {vh->GetCPUDescriptorHandleForHeapStart().ptr + 3 * vs});
 
     const auto shader = [](const char* src, const char* e, const char* t) { ComPtr<ID3DBlob> b, s; if (FAILED(D3DCompile(src, strlen(src), nullptr, nullptr, nullptr, e, t, 0, 0, &b, &s))) { puts((char*)s->GetBufferPointer()); exit(2); } return b; };
-    const auto rootOf = [&](std::vector<D3D12_ROOT_PARAMETER> p) { D3D12_ROOT_SIGNATURE_DESC r{UINT(p.size()), p.data()}; ComPtr<ID3DBlob> b, s; OK(D3D12SerializeRootSignature(&r, D3D_ROOT_SIGNATURE_VERSION_1, &b, &s)); ComPtr<ID3D12RootSignature> o; OK(g.d->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&o))); return o; };
-    D3D12_DESCRIPTOR_RANGE sr{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1}, ur{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1};
-    std::vector<D3D12_ROOT_PARAMETER> gp(3), cp(2);
-    gp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; gp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, gp[1].Constants = {1, 0, 4}; gp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, gp[2].DescriptorTable = {1, &sr};
+    D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_6};
+    const bool direct = wantDirect && SUCCEEDED(g.d->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) && sm.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
+    printf("root signatures that read heaps directly: %s\n", direct ? "yes" : wantDirect ? "not on this renderer" : "no");
+    const auto rootOf = [&](std::vector<D3D12_ROOT_PARAMETER> p) { D3D12_ROOT_SIGNATURE_DESC r{UINT(p.size()), p.data()}; if (direct) r.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED; ComPtr<ID3DBlob> b, s; OK(D3D12SerializeRootSignature(&r, D3D_ROOT_SIGNATURE_VERSION_1, &b, &s)); ComPtr<ID3D12RootSignature> o; OK(g.d->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&o))); return o; };
+    D3D12_DESCRIPTOR_RANGE sr{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1}, ur{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1}, mr{D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1};
+    std::vector<D3D12_ROOT_PARAMETER> gp(4), cp(2);
+    gp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; gp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, gp[1].Constants = {1, 0, 4}; gp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, gp[2].DescriptorTable = {1, &sr}; gp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, gp[3].DescriptorTable = {1, &mr};
     cp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, cp[0].DescriptorTable = {1, &ur}; cp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, cp[1].Constants = {0, 0, 1};
     auto groot = rootOf(gp), croot = rootOf(cp);
     auto v = shader(kShader, "vs", "vs_5_0"), p = shader(kShader, "ps", "ps_5_0"), c = shader(kCompute, "cs", "cs_5_0");
@@ -156,7 +166,9 @@ int main(int argc, char** argv) {
 
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT lfp; UINT64 ls; { const auto r = lampMap->GetDesc(); g.d->GetCopyableFootprints(&r, 0, 1, 0, &lfp, nullptr, nullptr, &ls); lback = g.buffer(D3D12_HEAP_TYPE_READBACK, ls, D3D12_RESOURCE_STATE_COPY_DEST); }
 
-    const auto frame = [&](uint32_t number, float side, float ahead, float clipT, bool dragon) {
+    enum Between { Nothing, OtherPair, ViewsAlone, SamplersAlone, NoHeaps, SameAgain, Unheard };   // what comes between a draw and our marker; Unheard: changes while nobody listens
+    const auto frame = [&](uint32_t number, float side, float ahead, float clipT, bool dragon, Between between = Nothing) {
+        g_before = nullptr, g_after = nullptr;
         const float cam[3] = {100, 200, 12}, look[3] = {0, 1, -0.12f}; float view[4][4]; perspective(view, cam, look, float(W) / H, 0.9f);
         cell(cam[0] + side, cam[1] + ahead, cam[2] - 4.5f, 1, 2.2f, 0, clipT); if (!dragon) g_theCell.on = 0;
         memset(block, 0, sizeof block); const float to[3] = {-cam[0], -cam[1], -cam[2]};
@@ -168,23 +180,33 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 5; ++i) { const uint64_t d[2] = {(uint64_t)block[i], 480}; for (int k = 0; k < 4; ++k) call(&g_gameDevice, 17, [&](void* f) { ((decltype(&gCbv))f)(&g_gameDevice, d, (uint64_t)(tables[i] + 32 * 3)); }); }
         { const uint64_t at = (uint64_t)frameTable; uint32_t w[3] = {0x45495676u, uint32_t(at), 2u << 30 | uint32_t(at >> 32 & 0xFF)}; memcpy(tables[0] + 32 * 55, w, 12); }
         OK(al->Reset()); OK(l->Reset(al.Get(), nullptr)); call(gl, 10, [&](void* f) { ((decltype(&gReset))f)(gl, nullptr, nullptr); });
-        ID3D12DescriptorHeap* hp[1] = {vh.Get()}; const D3D12_GPU_DESCRIPTOR_HANDLE h2{vh->GetGPUDescriptorHandleForHeapStart().ptr + 2 * vs}, h3{h2.ptr + vs};
+        ID3D12DescriptorHeap* hp[2] = {vh.Get(), sh.Get()}; const D3D12_GPU_DESCRIPTOR_HANDLE h2{vh->GetGPUDescriptorHandleForHeapStart().ptr + 2 * vs}, h3{h2.ptr + vs};
         const float zero[4] = {}, none[4] = {-10000, -10000, 0, 0}; for (int i = 0; i < 6; ++i) l->ClearRenderTargetView(g_rtv[i], i == 4 ? none : zero, 0, nullptr); l->ClearDepthStencilView(g_dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0, 0, 0, nullptr); l->ClearDepthStencilView(g_sun, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr); l->ClearDepthStencilView(g_lampMap, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
         // shadow squares
         const auto targets = [&](uint32_t n, uint64_t ds) { call(gl, 50, [&](void* f) { uint64_t h[6] = {1, 2, 3, 4, 5, 6}; ((decltype(&gTargets))f)(gl, n, h, 0, &ds); }); };
         const auto table = [&](int i) { call(gl, 36, [&](void* f) { ((decltype(&gTable))f)(gl, 1, (uint64_t)tables[i]); }); };
         const auto mesh = [&] { call(gl, 129, [&](void* f) { ((decltype(&gMesh))f)(gl, 1, 1, 1); }); };
         struct K { uint32_t a, b, c; float z; };
-        l->SetDescriptorHeaps(1, hp); l->SetComputeRootSignature(croot.Get()); l->SetComputeRootDescriptorTable(0, h3); l->SetComputeRoot32BitConstant(1, 77 + number, 0);
-        l->SetGraphicsRootSignature(groot.Get()); l->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress()); K k{10, 20, 30, 0.99f}; l->SetGraphicsRoot32BitConstants(1, 4, &k, 0); l->SetGraphicsRootDescriptorTable(2, h2); l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        K k{10, 20, 30, 0.99f};
+        const auto roots = [&] {
+            l->SetComputeRootSignature(croot.Get()); l->SetComputeRoot32BitConstant(1, 77 + number, 0);
+            l->SetGraphicsRootSignature(groot.Get()); l->SetGraphicsRootConstantBufferView(0, cb->GetGPUVirtualAddress()); l->SetGraphicsRoot32BitConstants(1, 4, &k, 0);
+        };
+        const auto places = [&] { l->SetComputeRootDescriptorTable(0, h3); l->SetGraphicsRootDescriptorTable(2, h2); l->SetGraphicsRootDescriptorTable(3, sh->GetGPUDescriptorHandleForHeapStart()); };
+        const auto mine = [&] { l->SetDescriptorHeaps(2, hp); if (direct) roots(); places(); };
+        l->SetDescriptorHeaps(2, hp); roots(); places(); l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         l->SetPipelineState(sps.Get()); targets(0, 9);
         for (int i = 1; i < 5; ++i) { D3D12_VIEWPORT vp{0, 1024.f * float(i - 1), 1024, 1024, 0, 1}; D3D12_RECT sc{0, 1024 * (i - 1), 1024, 1024 * i}; l->RSSetViewports(1, &vp); l->RSSetScissorRects(1, &sc); table(i); mesh(); mesh(); }
         { const D3D12_VIEWPORT vp{0, 0, 512, 512, 0, 1}; const D3D12_RECT sc{0, 0, 512, 512}; l->RSSetViewports(1, &vp); l->RSSetScissorRects(1, &sc); targets(0, 10); table(5); mesh(); mesh(); }
         // surfaces: a far wall, the dragon behind its first draws, then more of the game's draws that use what was set before
         const D3D12_VIEWPORT vp{0, 0, float(W), float(H), 0, 1}; const D3D12_RECT all{0, 0, LONG(W), LONG(H)}, left{0, 0, LONG(W / 2), LONG(H)};
         l->RSSetViewports(1, &vp); l->RSSetScissorRects(1, &all); l->SetPipelineState(gps.Get()); l->OMSetStencilRef(7); k.z = 0.00001f; l->SetGraphicsRoot32BitConstants(1, 4, &k, 0); table(0); targets(6, 8);
+        ID3D12DescriptorHeap *others[2] = {sh2.Get(), vh2.Get()}, *none1[1] = {};
+        if (between == Unheard) { host::track(false); l->SetDescriptorHeaps(2, others); mine(); k.b = 60; l->SetGraphicsRoot32BitConstant(1, k.b, 1); host::track(true); }
+        else if (between == SameAgain) g_after = [&] { l->SetDescriptorHeaps(2, hp); };   // the tables stay as they are, and nothing sets them again
+        else if (between) g_before = mine, g_after = [&] { between == OtherPair ? l->SetDescriptorHeaps(2, others) : between == ViewsAlone ? l->SetDescriptorHeaps(1, &hp[0]) : between == SamplersAlone ? l->SetDescriptorHeaps(1, &hp[1]) : l->SetDescriptorHeaps(0, none1); };
         mesh(); mesh();
-        l->RSSetScissorRects(1, &left); mesh(); l->DrawInstanced(3, 1, 0, 0);
+        l->RSSetScissorRects(1, &left); mesh(); if (g_before) mine(); l->DrawInstanced(3, 1, 0, 0);
         l->SetGraphicsRoot32BitConstant(1, 99, 1); l->DrawInstanced(3, 1, 0, 0);
         l->SetPipelineState(cps.Get()); l->Dispatch(1, 1, 1);
         D3D12_RESOURCE_BARRIER b[8]{}; b[7].Transition = {lampMap.Get(), 0, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE}; for (int i = 0; i < 6; ++i) b[i].Transition = {rt[i].Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE}; b[6].Transition = {sun.Get(), 0, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE}; l->ResourceBarrier(8, b);
@@ -228,6 +250,12 @@ int main(int argc, char** argv) {
     const uint32_t once = host::drawn(host::Kind::Surface); frame(number - 1, 0, 30, 0, true); NEED(host::drawn(host::Kind::Surface) == once + 1);   // a later frame with a still camera and the same number: drawn as well
     for (int i = 0; i < 60; ++i) { shot = frame(number++, std::sin(i * 0.1f) * 6, 30 + 10 * std::cos(i * 0.07f), i / 30.f, i % 37 != 0); }
     covered(shot, plain, &wrong); NEED(!wrong);
+    for (Between between : {OtherPair, ViewsAlone, SamplersAlone, NoHeaps, SameAgain, OtherPair, SamplersAlone}) {
+        const uint32_t till = host::drawn(host::Kind::Surface); shot = frame(number++, 0, 22, 0.2f, true, between);
+        const int n = covered(shot, plain, &wrong); printf("other heaps %d: %d pixels, %d wrong\n", between, n, wrong); NEED(n > 20); NEED(!wrong); NEED(host::drawn(host::Kind::Surface) == till + 1);
+    }
+    { const auto unheard = frame(number++, 0, 22, 0.2f, false, Unheard); const uint32_t till = host::drawn(host::Kind::Surface); shot = frame(number++, 0, 22, 0.2f, true, Unheard);
+      const int n = covered(shot, unheard, &wrong); printf("changed unheard: %d pixels, %d wrong\n", n, wrong); NEED(n == 0); NEED(!wrong); NEED(host::drawn(host::Kind::Surface) == till); }
     host::track(false), gameside::set(false); shot = frame(number++, 0, 30, 0, true); NEED(covered(shot, plain, &wrong) == 0); NEED(!wrong);
     puts(host::report().c_str()); puts(gameside::report().c_str()); NEED(gameside::understood());
     const UINT64 said = g.info->GetNumStoredMessages(); int errors = 0;

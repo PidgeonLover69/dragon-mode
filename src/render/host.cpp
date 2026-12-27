@@ -76,11 +76,12 @@ struct Side {
         blocks = 0, top = 0;
     }
 };
+std::atomic<uint32_t> g_epoch{0};   // goes up whenever the following begins: a list from before may have been changed unseen
 struct State {
     bool good = false, drew = false;
     Side side[2];   // 0 graphics, 1 compute
-    ID3D12DescriptorHeap* heaps[2] = {};
-    uint32_t heapCount = 0;
+    ID3D12DescriptorHeap *heaps[2] = {}, *lastHeaps[2] = {};   // 0 views, 1 samplers; last: also the one that a later call left out
+    uint32_t epoch = 0;
     ID3D12PipelineState* pipeline = nullptr;
     ID3D12StateObject* object = nullptr;
     D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
@@ -90,11 +91,19 @@ struct State {
     D3D12_VIEWPORT view{};
     uint32_t targets = 0;
     Target target[8], depth;
+    // Other heaps leave every table undefined until it is set again; an old one put back under them can fell the driver.
+    void take(ID3D12DescriptorHeap* views, ID3D12DescriptorHeap* samplers) {
+        if (views == heaps[0] && samplers == heaps[1]) return;
+        heaps[0] = views, heaps[1] = samplers;
+        if (views) lastHeaps[0] = views;
+        if (samplers) lastHeaps[1] = samplers;
+        for (Side& d : side) for (int i = 0; i < d.top; ++i) if (d.args[i].kind == 1) d.args[i] = Argument{};
+    }
     void begin(bool follow, ID3D12PipelineState* p) {
-        good = follow, drew = false;
+        epoch = g_epoch.load(std::memory_order_acquire), good = follow, drew = false;
         side[0].clear(), side[1].clear();
         side[0].root = side[1].root = nullptr;
-        heapCount = 0, pipeline = p, object = nullptr;
+        heaps[0] = heaps[1] = lastHeaps[0] = lastHeaps[1] = nullptr, pipeline = p, object = nullptr;
         topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED, hasIndices = false, stencil = 0, view = {}, targets = 0, depth = Target{};
     }
 };
@@ -127,7 +136,11 @@ extern const int kListHookCount;
 State* follow(void* list) {
     if (!g_track.load(std::memory_order_relaxed)) return nullptr;
     State* s = find(list);
-    return s && s->good ? s : nullptr;
+    return s && s->good && s->epoch == g_epoch.load(std::memory_order_acquire) ? s : nullptr;
+}
+void following(bool on) {
+    if (on && !g_track.load(std::memory_order_acquire)) g_epoch.fetch_add(1, std::memory_order_acq_rel);
+    g_track.store(on, std::memory_order_release);
 }
 void begun(void* list, ID3D12PipelineState* p, bool made = false) {
     const bool on = g_track.load(std::memory_order_relaxed);
@@ -274,7 +287,12 @@ void paint(ID3D12GraphicsCommandList* l, State& s, Order& o, uint32_t slot, ID3D
         l->ResolveQueryData(c.clocks.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(clock), 2, c.times.Get(), uint64_t(clock) * 8);
     }
     // everything back as it was
-    if (surface && s.heapCount) wasOf<HeapsF>(l, Heaps)(l, s.heapCount, s.heaps);
+    if (surface) {   // a root signature that reads its heaps directly may not be set without them, so a kind the list had before is set too
+        ID3D12DescriptorHeap* heaps[2];
+        UINT many = 0;
+        for (ID3D12DescriptorHeap* one : s.lastHeaps) if (one) heaps[many++] = one;
+        if (many) wasOf<HeapsF>(l, Heaps)(l, many, heaps);
+    }
     setBack(l, s.side[0], false);
     if (surface) setBack(l, s.side[1], true);
     if (s.object) {
@@ -388,8 +406,9 @@ void STDMETHODCALLTYPE onHeaps(void* l, UINT n, ID3D12DescriptorHeap* const* h) 
     State* s = follow(l);
     if (!s) return;
     if (n > 2 || (n && !h)) { s->good = false; return; }
-    s->heapCount = n;
-    for (UINT i = 0; i < n; ++i) s->heaps[i] = h[i];
+    ID3D12DescriptorHeap* now[2] = {};
+    for (UINT i = 0; i < n; ++i) if (h[i]) now[h[i]->GetDesc().Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER] = h[i];
+    s->take(now[0], now[1]);
 }
 template <int Compute> void STDMETHODCALLTYPE onRoot(void* l, ID3D12RootSignature* r) {
     wasOf<decltype(&onRoot<Compute>)>(l, Compute ? RootC : RootG)(l, r);
@@ -775,8 +794,8 @@ void work() {
         p.state.store(SUCCEEDED(hr) ? 1 : -1, std::memory_order_release);
     }
 }
-void track(bool on) { g_wanted = on, g_track.store(on || g_scout, std::memory_order_release); }
-void scout(bool on) { g_scout = on, g_track.store(on || g_wanted, std::memory_order_release); }
+void track(bool on) { g_wanted = on, following(on || g_scout); }
+void scout(bool on) { g_scout = on, following(on || g_wanted); }
 bool making() {
     const int n = g_programCount.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i) if (!g_programs[i].state) return true;
