@@ -418,18 +418,19 @@ void toss(Near& n, V3 v, double now) {
     ENTITY::SET_ENTITY_ANGULAR_VELOCITY(n.e, gv({frand(-l, l), frand(-l, l), frand(-l, l)}));
 }
 int g_set = 0;
-void things(double) {   // loose things: one look when the wind starts, at most 40 of them
-    const uint64_t needs[] = {0xCCDFF9A55E50E9F7ull, 0xF6411EB9DF5B40F1ull, 0xF9ACE1E1A64A83B4ull, 0xF05489EDD8A5D1D3ull, 0x2B1050F111FB3F50ull, 0xEFAB646D8ED43960ull};
+bool stands(const Entity& e) { return vh::invoke<BOOL>(0x5F09479E79B97520ull, e) != FALSE; }
+void things(double) {   // loose things: one look when the wind starts, at most 40 of them fly. A new speed wakes a loose one at once; what is fixed stands on and does not count
+    const uint64_t needs[] = {0xCCDFF9A55E50E9F7ull, 0xF6411EB9DF5B40F1ull, 0xF9ACE1E1A64A83B4ull, 0xF05489EDD8A5D1D3ull, 0x2B1050F111FB3F50ull, 0xEFAB646D8ED43960ull, 0x5F09479E79B97520ull};
     for (uint64_t id : needs) if (!game::nativeOk(id)) return;
     if (!g_set) g_set = ITEMSET::CREATE_ITEMSET(TRUE);
     if (!g_set) return;
-    const int n = std::min(40, ENTITY::_GET_ENTITIES_NEAR_POINT(gv(g_gust.at), g_gust.reach, g_set, 3));
-    for (int i = 0; i < n; ++i) {
-        const Entity e = MISC::_GET_ENTITY_FROM_ITEM(ITEMSET::GET_INDEXED_ITEM_IN_ITEMSET(g_set, i));
+    const int n = ENTITY::_GET_ENTITIES_NEAR_POINT(gv(g_gust.at), g_gust.reach, g_set, 3);
+    for (int i = 0, flying = 0; i < n && flying < 40; ++i) {
+        const Entity e = MISC::_GET_ENTITY_FROM_ITEM(ITEMSET::GET_INDEXED_ITEM_IN_ITEMSET(i, g_set));   // the place in the list first, then the list
         if (!e.valid() || !game::exists(e) || ENTITY::IS_ENTITY_ATTACHED(e) || (ENTITY::IS_ENTITY_A_MISSION_ENTITY(e))) continue;
         const float kg = massOf(e, 60.f);
         const V3 v = kg < 3000.f ? g_gust.push(where(e), kg) : V3{};
-        if (len(v) > 0.8f) ENTITY::SET_ENTITY_VELOCITY(e, gv(v));
+        if (len(v) > 0.8f) ENTITY::SET_ENTITY_VELOCITY(e, gv(v)), flying += !stands(e);
     }
     ITEMSET::DESTROY_ITEMSET(g_set), g_set = 0;
 }
